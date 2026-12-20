@@ -1,6 +1,8 @@
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import https from 'node:https';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { PassThrough, Readable } from 'node:stream';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   parseCliArgs,
@@ -179,6 +181,44 @@ describe('gitee-publish', () => {
   });
 
   describe('creating and updating releases', () => {
+    it('sends a single length-delimited ZIP over a fresh connection and propagates server errors', async () => {
+      const zip = join(tempDir, 'margin.zip');
+      const bytes = Buffer.from([0x50, 0x4b, 0, 0xff, 0x0a]);
+      await writeFile(zip, bytes);
+      const token = makeSecretToken();
+      const fetchMock = vi.fn()
+        .mockResolvedValueOnce(jsonResponse({ id: 7, name: 'test', body: 'test' }))
+        .mockResolvedValueOnce(jsonResponse([]));
+      vi.stubGlobal('fetch', fetchMock);
+      const req = new PassThrough();
+      const post = vi.spyOn(https, 'request').mockImplementation((url, options, onResponse) => {
+        req.on('finish', () => onResponse(Object.assign(Readable.from([Buffer.from(token)]), { statusCode: 503 })));
+        return req;
+      });
+      try {
+        await expect(publishGiteeRelease({
+          env: { GITEE_TOKEN: token, GITEE_REPO: 'owner/repo' },
+          tag: 'test', name: 'test', notes: 'test', files: [zip],
+        })).rejects.toThrow(/attachment upload .*HTTP 503: \*\*\*$/);
+        expect(fetchMock).toHaveBeenCalledTimes(2);
+        expect(post).toHaveBeenCalledOnce();
+        const [url, options] = post.mock.calls[0];
+        expect(url).toBe('https://gitee.com/api/v5/repos/owner/repo/releases/7/attach_files');
+        expect(options).toMatchObject({ method: 'POST', agent: false });
+        const body = req.read();
+        const headers = new Headers(options.headers);
+        expect(Number(headers.get('content-length'))).toBe(body.length);
+        const form = await new Response(body, { headers }).formData();
+        expect(form.get('access_token')).toBe(token);
+        const file = form.get('file') as File;
+        expect(file.name).toBe('margin.zip');
+        expect(Buffer.from(await file.arrayBuffer())).toEqual(bytes);
+      } finally {
+        post.mockRestore();
+        vi.unstubAllGlobals();
+      }
+    });
+
     it('creates a new Release on 404 and uploads both ZIP attachments without token in URLs', async () => {
       const token = makeSecretToken();
       const notesPath = join(tempDir, 'release-notes.md');

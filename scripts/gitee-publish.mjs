@@ -2,7 +2,9 @@
 // 需环境变量 GITEE_TOKEN 与 GITEE_REPO（owner/repo，或同时提供 GITEE_OWNER）。
 // 凭据不完整时跳过并返回退出码 0，避免阻断主仓库发布流程。
 import { readFile } from 'node:fs/promises';
+import https from 'node:https';
 import { basename } from 'node:path';
+import { text } from 'node:stream/consumers';
 import { pathToFileURL } from 'node:url';
 
 const GITEE_API_BASE = 'https://gitee.com/api/v5/repos';
@@ -183,6 +185,28 @@ export function parseCliArgs(argv = [], env = process.env) {
   return parsed;
 }
 
+// 大附件从海外 runner 上传时可能超过 fetch 等待响应头的 5 分钟。
+// 只给附件独立连接和更长的总时限，禁止自动重放 POST。
+async function fetchGitee(url, init) {
+  if (!(init.body instanceof FormData)) return fetch(url, init);
+  const form = new Response(init.body);
+  const data = Buffer.from(await form.arrayBuffer());
+  const headers = {
+    ...init.headers,
+    'Content-Type': form.headers.get('content-type'),
+    'Content-Length': data.length,
+  };
+  const options = { method: 'POST', agent: false, headers, signal: AbortSignal.timeout(20 * 60_000) };
+  const response = await new Promise((resolve, reject) => {
+    const req = https.request(url, options, resolve);
+    req.on('error', reject);
+    req.end(data);
+  });
+  const status = response.statusCode;
+  const body = await text(response);
+  return new Response(body || null, { status });
+}
+
 /**
  * Publishes or updates a Gitee Release and replaces matching attachments idempotently.
  */
@@ -195,7 +219,7 @@ export async function publishGiteeRelease({
   target = 'main',
   prerelease = false,
   env = process.env,
-  fetchImpl = globalThis.fetch,
+  fetchImpl = fetchGitee,
   logger = console,
 } = {}) {
   const token = String(env.GITEE_TOKEN ?? '').trim();
@@ -395,7 +419,7 @@ export async function publishGiteeRelease({
 export async function runCli(argv = process.argv.slice(2), deps = {}) {
   const env = deps.env ?? process.env;
   const logger = deps.logger ?? console;
-  const fetchImpl = deps.fetchImpl ?? globalThis.fetch;
+  const fetchImpl = deps.fetchImpl ?? fetchGitee;
 
   try {
     const cliOptions = parseCliArgs(argv, env);
