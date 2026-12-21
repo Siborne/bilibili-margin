@@ -189,8 +189,8 @@ async function fetchGitee(url, init) {
   if (!(init.body instanceof FormData)) return fetch(url, init);
   const form = new Response(init.body);
   const { status, stdout, error } = childProcess.spawnSync('curl', [
-    '--disable', '--silent', '--proto', '=https', '--connect-timeout', '20', '--max-time', '600',
-    '--speed-limit', '2048', '--speed-time', '90',
+    '--disable', '--silent', '--proto', '=https', '--connect-timeout', '20', '--max-time', '3600',
+    '--speed-limit', '2048', '--speed-time', '120',
     '--header', 'Content-Type: ' + form.headers.get('content-type'),
     '--data-binary', '@-', '--write-out', '\\n%{http_code} %{size_upload}', url,
   ], {
@@ -391,6 +391,7 @@ export async function publishGiteeRelease({
         `attachment upload (${fileName})`,
       );
       if (!uploadRes.ok) await throwHttpError(`attachment upload (${fileName})`, uploadRes);
+      logger.log(`Uploaded ${buffer.length} bytes to Gitee (${fileName})`);
     }
   }
 

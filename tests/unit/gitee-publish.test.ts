@@ -208,6 +208,9 @@ describe('gitee-publish', () => {
         expect(args.join(' ')).not.toContain(token);
         expect(args).toContain('@-');
         expect(args).not.toContain('--location');
+        // The cross-region runner sent 12,779,520 bytes in 600 seconds. Allow a full ZIP on a slower route.
+        expect(Number(args[args.indexOf('--max-time') + 1]) * 10_000).toBeGreaterThan(16_403_467);
+        expect(Number(args[args.indexOf('--speed-time') + 1])).toBeGreaterThan(0);
         const headers = [args[args.indexOf('--header') + 1].split(': ')];
         const form = await new Response(options.input, { headers }).formData();
         expect(form.get('access_token')).toBe(token);
