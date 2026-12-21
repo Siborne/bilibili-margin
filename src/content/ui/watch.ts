@@ -44,6 +44,7 @@ import { WatchHdrController } from './watch-hdr';
 import { isCompactWatchViewport } from './watch-compact';
 import { WatchHdController } from './watch-hd';
 import type { VideoProgressController } from './video-progress';
+import { VideoSpeedController } from './video-speed';
 import { installRightDragGuard, isGestureContextMenu } from './gesture-guard';
 import type { SkinKind } from '../routes';
 
@@ -82,6 +83,7 @@ export class WatchSkin {
   private syncGlow?: () => void;
   private hdr?: WatchHdrController;
   private hd?: WatchHdController;
+  private videoSpeed?: VideoSpeedController;
   private videoProgress?: VideoProgressController;
   private music: Promise<{ open: () => void }> | null = null;
   private musicTheme?: SunMoon;
@@ -282,6 +284,7 @@ export class WatchSkin {
       if (prev.videoGlow !== s.videoGlow) this.syncGlow?.();
       this.hdr?.update(s);
       this.hd?.update(s);
+      if (prev.speedControl !== s.speedControl) this.videoSpeed?.setEnabled(s.speedControl);
       if (this.kind === 'watch' && (s.videoProgress !== prev.videoProgress || s.videoProgressMode !== prev.videoProgressMode ||
           s.reduceMotion !== prev.reduceMotion || s.uiEffects !== prev.uiEffects)) void this.syncVideoProgress();
     }
@@ -729,7 +732,7 @@ export class WatchSkin {
       tipEl.classList.add('on');
       clearTimeout(tipT); tipT = window.setTimeout(() => tipEl?.classList.remove('on'), 900);
     };
-    // v0.49 无极倍速（B 站评论建议）：X 减 0.1×、C 加 0.1×（0.1–16×），Z 在当前倍速和 1× 之间来回切
+    // v0.49 无极倍速：X 减 0.1×、C 加 0.1×（0.1–16×），Z 在当前倍速和 1× 之间来回切
     let lastRate = 1;
     const videoKey = () => location.pathname + '?p=' + (new URLSearchParams(location.search).get('p') || '1');
     let shortcut: { video: HTMLVideoElement; key: string; nativeDefault: number; rate: number } | undefined;
@@ -775,8 +778,13 @@ export class WatchSkin {
       v.playbackRate = n;
       v.addEventListener('ratechange', checkShortcut);
       v.addEventListener('loadstart', checkShortcut);
+      this.videoSpeed?.syncRate();
       volTip(`${n.toFixed(1)}×`);
     }, { capture: true, signal });
+    if (this.kind === 'watch') {
+      this.videoSpeed = new VideoSpeedController(volTip);
+      this.videoSpeed.setEnabled(this.settings.speedControl);
+    }
     if (this.kind === 'watch' || this.kind === 'festival') syncVideo = this.watchVideo(volTip);
     this.screenSync = () => sync(true);
     addEventListener('resize', () => { if (de.classList.contains('margin-webscroll')) webScroll(true); }, { signal });
@@ -861,7 +869,7 @@ export class WatchSkin {
       cancelAnimationFrame(clickFrame);
       clearTimeout(tipT);
       tipEl?.remove();
-      releaseShortcut();
+      this.videoSpeed?.setEnabled(false);
       webScroll(false);
       wide(false);
       de.classList.remove('margin-webscreen');

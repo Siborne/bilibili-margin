@@ -687,6 +687,78 @@ html:is(.margin-watch, .margin-festival) .m-hdr-btn span::before {
 }
 html:is(.margin-watch, .margin-festival) .m-hdr-btn[aria-pressed="true"] span { color: #ffd380; border-color: currentColor; }
 html:is(.margin-watch, .margin-festival) .m-hdr-btn[aria-pressed="true"] span::before { opacity: 1; }
+/* 播放倍速：控制栏按钮 + 播放器内弹出菜单（GitHub #345 后续） */
+html:is(.margin-watch, .margin-festival) .bpx-player-ctrl-btn.m-speed-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+  width: auto; min-width: 62px; padding: 0 4px; border: 0; background: transparent;
+  color: #fff; cursor: pointer; font: 500 11px/1 var(--m-mono);
+  font-variant-numeric: tabular-nums;
+}
+html:is(.margin-watch, .margin-festival) .m-speed-label { opacity: .72; font-family: var(--m-sans); }
+html:is(.margin-watch, .margin-festival) .m-speed-value {
+  padding: 2px 6px; border: 1px solid rgb(255 255 255 / .45); border-radius: 999px;
+  color: #fff;
+}
+html:is(.margin-watch, .margin-festival) .m-speed-btn[data-rate="1"] .m-speed-value {
+  border-color: rgb(255 255 255 / .28); color: rgb(255 255 255 / .82);
+}
+html:is(.margin-watch, .margin-festival) .m-speed-menu {
+  position: absolute; right: 58px; bottom: 48px; z-index: 71;
+  width: 248px; padding: 12px; border-radius: 14px;
+  border: 1px solid rgb(255 255 255 / .14);
+  background: rgb(24 24 26 / .94); color: #fff;
+  box-shadow: 0 12px 40px rgb(0 0 0 / .42);
+  font: 12px/1.4 var(--m-sans); backdrop-filter: blur(10px);
+}
+html:is(.margin-watch, .margin-festival) .m-speed-menu[hidden] { display: none !important; }
+html:is(.margin-watch, .margin-festival) .m-speed-head {
+  display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px;
+}
+html:is(.margin-watch, .margin-festival) .m-speed-head > span {
+  font: 600 12px/1 var(--m-sans); letter-spacing: .04em;
+}
+html:is(.margin-watch, .margin-festival) .m-speed-reset {
+  padding: 3px 8px; border-radius: 999px; border: 1px solid rgb(255 255 255 / .18);
+  color: rgb(255 255 255 / .78); font-size: 11px;
+}
+html:is(.margin-watch, .margin-festival) .m-speed-reset:hover { color: #fff; border-color: rgb(255 255 255 / .42); }
+html:is(.margin-watch, .margin-festival) .m-speed-presets {
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px;
+}
+html:is(.margin-watch, .margin-festival) .m-speed-option {
+  height: 30px; border-radius: 8px; color: rgb(255 255 255 / .78);
+  font: 500 12px/1 var(--m-mono); font-variant-numeric: tabular-nums;
+}
+html:is(.margin-watch, .margin-festival) .m-speed-option:hover { background: rgb(255 255 255 / .09); color: #fff; }
+html:is(.margin-watch, .margin-festival) .m-speed-option[aria-checked="true"] {
+  background: var(--m-accent, #00aeec); color: #fff; font-weight: 600;
+}
+html:is(.margin-watch, .margin-festival) .m-speed-fine {
+  display: grid; grid-template-columns: 32px minmax(0, 1fr) 32px; align-items: center;
+  gap: 6px; margin-top: 10px; padding-top: 10px; border-top: 1px solid rgb(255 255 255 / .1);
+}
+html:is(.margin-watch, .margin-festival) .m-speed-step {
+  height: 30px; border-radius: 8px; background: rgb(255 255 255 / .08);
+  color: #fff; font: 500 16px/1 var(--m-sans);
+}
+html:is(.margin-watch, .margin-festival) .m-speed-step:hover { background: rgb(255 255 255 / .15); }
+html:is(.margin-watch, .margin-festival) .m-speed-custom {
+  display: flex; align-items: center; justify-content: center; gap: 3px;
+  height: 30px; border-radius: 8px; background: rgb(255 255 255 / .06);
+  color: rgb(255 255 255 / .65); font: 500 12px/1 var(--m-mono);
+}
+html:is(.margin-watch, .margin-festival) .m-speed-input {
+  width: 44px; border: 0; background: transparent; color: #fff; text-align: right;
+  font: 600 13px/1 var(--m-mono); outline: 0;
+}
+html:is(.margin-watch, .margin-festival) .m-speed-input::-webkit-inner-spin-button,
+html:is(.margin-watch, .margin-festival) .m-speed-input::-webkit-outer-spin-button { appearance: none; margin: 0; }
+html:is(.margin-watch, .margin-festival) .m-speed-foot {
+  margin: 9px 0 0; color: rgb(255 255 255 / .48); font-size: 10px; line-height: 1.45;
+}
+html:is(.margin-watch, .margin-festival) .m-speed-menu :focus-visible {
+  outline: 2px solid var(--m-accent, #00aeec); outline-offset: 1px;
+}
 :where(html:is(.margin-watch, .margin-festival)) .bpx-player-video-wrap:where(.m-hdr-position) { position: relative; }
 html:is(.margin-watch, .margin-festival) .m-hdr-canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 1; }
 html:is(.margin-watch, .margin-festival) .m-hdr-fallback[data-hdr-strength="soft"] { --m-hdr-filter: contrast(1.03) saturate(1.05) brightness(1.01); }
