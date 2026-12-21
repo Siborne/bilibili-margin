@@ -2,9 +2,8 @@
 // 需环境变量 GITEE_TOKEN 与 GITEE_REPO（owner/repo，或同时提供 GITEE_OWNER）。
 // 凭据不完整时跳过并返回退出码 0，避免阻断主仓库发布流程。
 import { readFile } from 'node:fs/promises';
-import https from 'node:https';
+import childProcess from 'node:child_process';
 import { basename } from 'node:path';
-import { text } from 'node:stream/consumers';
 import { pathToFileURL } from 'node:url';
 
 const GITEE_API_BASE = 'https://gitee.com/api/v5/repos';
@@ -185,26 +184,23 @@ export function parseCliArgs(argv = [], env = process.env) {
   return parsed;
 }
 
-// 大附件从海外 runner 上传时可能超过 fetch 等待响应头的 5 分钟。
-// 只给附件独立连接和更长的总时限，禁止自动重放 POST。
+// 仅发行附件走 runner 的 curl。令牌随 multipart 由 stdin 输入，禁止跟随重定向或重放 POST。
 async function fetchGitee(url, init) {
   if (!(init.body instanceof FormData)) return fetch(url, init);
   const form = new Response(init.body);
-  const data = Buffer.from(await form.arrayBuffer());
-  const headers = {
-    ...init.headers,
-    'Content-Type': form.headers.get('content-type'),
-    'Content-Length': data.length,
-  };
-  const options = { method: 'POST', agent: false, headers, signal: AbortSignal.timeout(20 * 60_000) };
-  const response = await new Promise((resolve, reject) => {
-    const req = https.request(url, options, resolve);
-    req.on('error', reject);
-    req.end(data);
+  const { status, stdout, error } = childProcess.spawnSync('curl', [
+    '--disable', '--silent', '--proto', '=https', '--connect-timeout', '20', '--max-time', '600',
+    '--speed-limit', '2048', '--speed-time', '90',
+    '--header', 'Content-Type: ' + form.headers.get('content-type'),
+    '--data-binary', '@-', '--write-out', '\\n%{http_code} %{size_upload}', url,
+  ], {
+    input: Buffer.from(await form.arrayBuffer()), encoding: 'utf8', windowsHide: true,
   });
-  const status = response.statusCode;
-  const body = await text(response);
-  return new Response(body || null, { status });
+  if (error) throw error;
+  const split = stdout.lastIndexOf('\n');
+  const [code, sent] = stdout.slice(split + 1).split(' ').map(Number);
+  if (status !== 0 || split < 0 || !code) throw new Error(`curl ${status}, sent ${sent || 0} bytes`);
+  return new Response(stdout.slice(0, split) || null, { status: code });
 }
 
 /**
@@ -388,7 +384,7 @@ export async function publishGiteeRelease({
 
       const form = new FormData();
       form.append('access_token', token);
-      form.append('file', new Blob([buffer]), fileName);
+      form.append('file', new Blob([buffer], { type: 'application/zip' }), fileName);
       const uploadRes = await giteeRequest(
         attachUrl,
         { method: 'POST', body: form },
