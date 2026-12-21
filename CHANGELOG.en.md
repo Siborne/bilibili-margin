@@ -13,6 +13,7 @@ Entries are grouped according to [Keep a Changelog](https://keepachangelog.com/e
 - Review Super Chats received during the current live session. These messages are stored locally. (#322)
 - Open followed anime and shows directly from the Favorites menu. (#342)
 - An optional progress card shows your playback position in a video or collection. Drag, minimize or dock it in the right column. It starts off and does not track time spent studying. (#345, #346)
+- The progress card adds an optional particle-glow bar (on by default): pure CSS flow particles and an energy edge glow, which can be disabled in Settings and pauses automatically with reduced motion or UI effects off.
 - Playback options include ambient light, hiding end-screen recommendations and comment background opacity. Select a search suggestion with the arrow keys and press Tab to continue editing. (#341)
 
 ### Changed

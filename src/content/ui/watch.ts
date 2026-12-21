@@ -283,6 +283,7 @@ export class WatchSkin {
       this.hdr?.update(s);
       this.hd?.update(s);
       if (this.kind === 'watch' && (s.videoProgress !== prev.videoProgress || s.videoProgressMode !== prev.videoProgressMode ||
+          s.videoProgressGlow !== prev.videoProgressGlow ||
           s.reduceMotion !== prev.reduceMotion || s.uiEffects !== prev.uiEffects)) void this.syncVideoProgress();
     }
     this.filter.update(s);
@@ -309,7 +310,7 @@ export class WatchSkin {
       }
     }
     const s = this.settings;
-    this.videoProgress?.update(s.videoProgress, s.videoProgressMode, s.reduceMotion || !s.uiEffects);
+    this.videoProgress?.update(s.videoProgress, s.videoProgressMode, s.reduceMotion || !s.uiEffects, s.videoProgressGlow);
   }
 
   private async openMusic(): Promise<void> {

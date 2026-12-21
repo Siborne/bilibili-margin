@@ -88,6 +88,30 @@ try {
   await dialog.waitFor({ state: 'hidden' });
 
   await panel.waitFor({ state: 'visible' });
+  assert.equal(await panel.getAttribute('data-glow'), 'true');
+  const glowAnimation = () => panel.locator('.vp-bar > i').evaluate((element) => ({
+    before: getComputedStyle(element, '::before').animationName,
+    after: getComputedStyle(element, '::after').animationName,
+  }));
+  assert.deepEqual(await glowAnimation(), { before: 'vp-energy-head', after: 'vp-energy-flow' });
+  await page.locator('#margin-watch-top .hd-settings').click();
+  await dialog.getByRole('tab', { name: '播放页', exact: true }).click();
+  const glowToggle = dialog.getByRole('switch', { name: '进度条粒子光效', exact: true });
+  assert.equal(await glowToggle.getAttribute('aria-checked'), 'true');
+  await glowToggle.click();
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'hidden' });
+  await page.waitForFunction(() => document.getElementById('margin-watch-top').shadowRoot
+    .querySelector('.vp')?.getAttribute('data-glow') === 'false');
+  assert.deepEqual(await glowAnimation(), { before: 'none', after: 'none' });
+  await page.locator('#margin-watch-top .hd-settings').click();
+  await dialog.getByRole('tab', { name: '播放页', exact: true }).click();
+  await glowToggle.click();
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'hidden' });
+  await page.waitForFunction(() => document.getElementById('margin-watch-top').shadowRoot
+    .querySelector('.vp')?.getAttribute('data-glow') === 'true');
+  console.log('PASS particle glow defaults on and can be disabled without a JS animation loop');
   assert.equal(await worker.evaluate(async () => {
     const settings = (await chrome.storage.local.get('margin:settings'))['margin:settings'];
     return settings.videoProgress;

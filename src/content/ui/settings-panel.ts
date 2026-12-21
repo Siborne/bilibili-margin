@@ -296,6 +296,7 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
     ['floating', '悬浮右下角'],
     ['docked', '固定在右侧栏'],
   ], s0.videoProgressMode, (v) => save({ videoProgressMode: v }));
+  const videoProgressGlowT = toggle(s0.videoProgressGlow, '进度条粒子光效', (v) => save({ videoProgressGlow: v }));
   const watchHeaderHideT = toggle(s0.watchHeaderHide, '顶栏下滚自动隐藏', (v) => save({ watchHeaderHide: v }));
   const watchHdLayoutT = toggle(s0.watchHdLayout, 'HD 分栏布局', (v) => save({ watchHdLayout: v }));
   const watchHdWidthS = segmented<string>([['360', '360px'], ['400', '400px'], ['440', '440px']], String(s0.watchHdWidth), (v) => save({ watchHdWidth: Number(v) as Settings['watchHdWidth'] }));
@@ -818,6 +819,7 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
     playbackNote,
     row('视频进度悬浮窗', '显示当前视频或合集的播放位置。跳集会改变进度，不记录实际学习时长。', videoProgressT),
     row('进度卡片显示方式', '悬浮卡片可拖动，固定卡片显示在右侧选集上方。两种方式均可最小化。', videoProgressModeS),
+    row('进度条粒子光效', '默认开启。为视频 / 合集进度条添加流动粒子与能量边缘光；关闭后保持纯色进度条。减少动画或关闭控件动效时也会自动停用。', videoProgressGlowT),
     row('顶栏下滚自动隐藏', '播放页向下滚动时收起固定顶栏，向上滚动或鼠标移到顶部边缘时恢复；小窗 / 弹出窗口会自动隐藏顶栏', watchHeaderHideT),
     row('HD 分栏布局', '左栏大屏播放、右栏独立滚动查看评论或推荐（仅普通播放页且视口 ≥1024px 生效，开启后优先于自动宽屏）', watchHdLayoutT),
     row('HD 右侧栏宽度', '调整 HD 分栏右侧评论 / 推荐区宽度', watchHdWidthS),
@@ -876,6 +878,7 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
     [batchPrefetchT, on(batchNavT)], [batchRefreshT, on(batchNavT)],
     [watchHeaderHideT, off(headerStaticT)],
     [videoProgressModeS, on(videoProgressT)],
+    [videoProgressGlowT, on(videoProgressT)],
     [watchHdWidthS, on(watchHdLayoutT)],
     [watchHdTabS, on(watchHdLayoutT)],
     [updateInterval, on(externalT)],   // 更新提醒查 GitHub（background/update-reminder）
@@ -918,7 +921,7 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
     [searchStyle, 'searchStyle'], [palSpeedIn, 'paletteSpeed'], [hideHotT, 'hideHotSearch'], [cmdKT, 'cmdK'],
     [searchCmdBtnT, { headHide: [SEARCH_COMMAND_ENTRY] }],
     [hoverT, 'headHover'], [labelsT, 'headLabels'], [headerStaticT, 'headerStatic'], [headList, 'headHide', 'headOrder', 'courseEnabled'],
-    [videoProgressT, 'videoProgress'], [videoProgressModeS, 'videoProgressMode'],
+    [videoProgressT, 'videoProgress'], [videoProgressModeS, 'videoProgressMode'], [videoProgressGlowT, 'videoProgressGlow'],
     [watchHeaderHideT, 'watchHeaderHide'], [watchHdLayoutT, 'watchHdLayout'], [watchHdWidthS, 'watchHdWidth'], [watchHdTabS, 'watchHdTab'], [glowT, 'videoGlow'], [endRecsT, 'hideEndRecs'], [cornersT, 'playerCorners'], [rtxCompatT, 'rtxCompat'], [hdrEnhanceT, 'hdrEnhance'],
     [hdrStrengthS, 'hdrStrength'], [cfsS, 'commentSize'], [opacityS, 'commentOpacity'], [wideT, 'wide'], [autoExtT, 'autoplayExt'], [autoW, 'autoWeb'],
     [webS, 'webScroll'], [spdK, 'speedKeys'], [treeT, 'replyTree'], [airT, 'danmakuAirborne'], [jumpT, 'danmakuJump'], [cdnList, 'cdn'],
@@ -1016,6 +1019,7 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
       webS.setAttribute('aria-checked', String(s.webScroll));
       videoProgressT.setAttribute('aria-checked', String(s.videoProgress));
       videoProgressModeS.set(s.videoProgressMode);
+      videoProgressGlowT.setAttribute('aria-checked', String(s.videoProgressGlow));
       watchHeaderHideT.setAttribute('aria-checked', String(s.watchHeaderHide));
       watchHdLayoutT.setAttribute('aria-checked', String(s.watchHdLayout));
       watchHdWidthS.set(String(s.watchHdWidth));

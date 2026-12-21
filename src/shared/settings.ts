@@ -108,6 +108,8 @@ export interface Settings {
   videoProgress: boolean;
   /** 进度卡片呈现方式：右下角悬浮，或固定在右侧栏（有选集时贴在选集上方） */
   videoProgressMode: VideoProgressMode;
+  /** 进度条粒子 / 能量光效（默认开启；纯 CSS，关闭后使用纯色进度条） */
+  videoProgressGlow: boolean;
   /** 播放页向下滚动时自动隐藏固定顶栏，上滚或移到顶部边缘时恢复（#258） */
   watchHeaderHide: boolean;
   /** 播放页 HD 分栏布局：左栏大屏播放、右栏独立滚动查看评论或推荐 */
@@ -254,6 +256,7 @@ export const DEFAULTS: Settings = {
   webScroll: true,
   videoProgress: false,
   videoProgressMode: 'floating',
+  videoProgressGlow: true,
   watchHeaderHide: false,
   watchHdLayout: false,
   watchHdWidth: 400,
@@ -404,6 +407,7 @@ function merge(raw: (Partial<Settings> & { autoUpdate?: unknown; palette?: unkno
     watchHeaderHide: r.watchHeaderHide === true,
     videoProgress: r.videoProgress === true,
     videoProgressMode: r.videoProgressMode === 'docked' ? 'docked' : 'floating',
+    videoProgressGlow: r.videoProgressGlow !== false,
     watchHdLayout: r.watchHdLayout === true,
     watchHdWidth: r.watchHdWidth === 360 || r.watchHdWidth === 440 ? r.watchHdWidth : 400,
     watchHdTab: r.watchHdTab === 'recommend' ? 'recommend' : 'comments',
@@ -524,7 +528,7 @@ export function sanitizeSettings(raw: unknown): Settings | null {
   if (typeof r.uiEffects === 'boolean') out.uiEffects = r.uiEffects;
   if (typeof r.dynamicVideoOnly === 'boolean') out.dynamicVideoOnly = r.dynamicVideoOnly;
   if (r.favColumns === 2 || r.favColumns === 3 || r.favColumns === 4) out.favColumns = r.favColumns;
-  const bool = (k: 'enabled' | 'hoverPreview' | 'watch' | 'intro' | 'footprint' | 'weather' | 'favDirect' | 'autoWeb' | 'webScroll' | 'videoProgress' | 'watchHeaderHide' | 'watchHdLayout' | 'headerStatic' | 'speedKeys' | 'replyTree' | 'idDrag' | 'monoNum' | 'reduceMotion' | 'wide' | 'hideAds' | 'sponsorSkip' | 'danmakuJump' | 'danmakuAirborne' | 'msgRemind' | 'appFeed' | 'rerank' | 'headHover' | 'tabRefresh') => { if (typeof r[k] === 'boolean') out[k] = r[k] as boolean; };
+  const bool = (k: 'enabled' | 'hoverPreview' | 'watch' | 'intro' | 'footprint' | 'weather' | 'favDirect' | 'autoWeb' | 'webScroll' | 'videoProgress' | 'videoProgressGlow' | 'watchHeaderHide' | 'watchHdLayout' | 'headerStatic' | 'speedKeys' | 'replyTree' | 'idDrag' | 'monoNum' | 'reduceMotion' | 'wide' | 'hideAds' | 'sponsorSkip' | 'danmakuJump' | 'danmakuAirborne' | 'msgRemind' | 'appFeed' | 'rerank' | 'headHover' | 'tabRefresh') => { if (typeof r[k] === 'boolean') out[k] = r[k] as boolean; };
   bool('sponsorSkip'); bool('danmakuJump');
   bool('danmakuAirborne');
   bool('headerStatic');
@@ -533,6 +537,7 @@ export function sanitizeSettings(raw: unknown): Settings | null {
   if (r.watchHdTab === 'comments' || r.watchHdTab === 'recommend') out.watchHdTab = r.watchHdTab;
   bool('enabled'); bool('hoverPreview'); bool('watch'); bool('intro'); bool('footprint'); bool('weather'); bool('favDirect'); bool('autoWeb'); bool('webScroll'); bool('watchHeaderHide'); bool('speedKeys'); bool('replyTree'); bool('idDrag'); bool('monoNum');
   bool('videoProgress');
+  bool('videoProgressGlow');
   bool('reduceMotion'); bool('wide'); bool('hideAds'); bool('msgRemind'); bool('appFeed'); bool('rerank'); bool('headHover'); bool('tabRefresh');
   if (r.radius === 0 || r.radius === 50 || r.radius === 100 || r.radius === 150) out.radius = r.radius;
   if (r.commentOpacity !== undefined) out.commentOpacity = normalizeCommentOpacity(r.commentOpacity);

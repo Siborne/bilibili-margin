@@ -127,6 +127,7 @@ export class VideoProgressController {
   private disposed = false;
   private minimized = false;
   private still = false;
+  private glow = true;
   private mode: VideoProgressMode;
   private collection: CollectionSource | null = null;
   private video: HTMLVideoElement | null = null;
@@ -156,9 +157,10 @@ export class VideoProgressController {
     document.addEventListener('margin:page-dispose', this.onDispose, { once: true });
   }
 
-  update(enabled: boolean, mode: VideoProgressMode, still = this.still): void {
+  update(enabled: boolean, mode: VideoProgressMode, still = this.still, glow = this.glow): void {
     if (this.disposed) return;
     this.setStill(still);
+    this.setGlow(glow);
     const nextMode: VideoProgressMode = mode === 'docked' ? 'docked' : 'floating';
     const modeChanged = nextMode !== this.mode;
     this.mode = nextMode;
@@ -432,5 +434,11 @@ export class VideoProgressController {
     this.still = still;
     this.floatingView.setStill(still);
     this.dockedView.setStill(still);
+  }
+
+  private setGlow(glow: boolean): void {
+    this.glow = glow;
+    this.floatingView.setGlow(glow);
+    this.dockedView.setGlow(glow);
   }
 }

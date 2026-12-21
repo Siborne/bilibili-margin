@@ -70,6 +70,7 @@ export class VideoProgressView {
       hidden: true,
       'data-kind': 'single',
       'data-minimized': 'false',
+      'data-glow': 'true',
     }, this.head, this.bar, grid);
 
     if (!options.docked) this.bindDrag();
@@ -134,6 +135,10 @@ export class VideoProgressView {
 
   setStill(still: boolean): void {
     this.el.classList.toggle('vp-still', still);
+  }
+
+  setGlow(enabled: boolean): void {
+    this.el.dataset.glow = enabled ? 'true' : 'false';
   }
 
   onViewportResize(): void {

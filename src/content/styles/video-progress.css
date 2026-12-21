@@ -92,6 +92,53 @@
   background: var(--vp-accent);
   transition: width .18s var(--vp-ease);
 }
+.vp[data-glow="true"] .vp-bar {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--vp-accent) 18%, transparent),
+    0 0 12px color-mix(in srgb, var(--vp-accent) 22%, transparent);
+}
+.vp[data-glow="true"] .vp-bar > i {
+  position: relative;
+  background: linear-gradient(90deg,
+    color-mix(in srgb, var(--vp-accent) 68%, #1bc8a5),
+    var(--vp-accent) 62%,
+    color-mix(in srgb, var(--vp-accent) 58%, #fff));
+  box-shadow: 0 0 12px color-mix(in srgb, var(--vp-accent) 60%, transparent);
+}
+.vp[data-glow="true"] .vp-bar > i::before {
+  content: "";
+  position: absolute;
+  top: 50%;
+  right: 0;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  transform: translate(20%, -50%);
+  background: radial-gradient(circle, #fff 0 22%, color-mix(in srgb, var(--vp-accent) 45%, #fff) 45%, transparent 72%);
+  box-shadow: 0 0 10px 3px color-mix(in srgb, var(--vp-accent) 62%, transparent);
+  animation: vp-energy-head 1.8s ease-in-out infinite;
+  pointer-events: none;
+}
+.vp[data-glow="true"] .vp-bar > i::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background:
+    radial-gradient(circle, rgb(255 255 255 / .95) 0 1px, transparent 1.6px) 0 50% / 22px 100% repeat-x,
+    radial-gradient(circle, rgb(255 255 255 / .7) 0 1px, transparent 1.5px) 9px 30% / 34px 100% repeat-x,
+    linear-gradient(105deg, transparent 0 38%, rgb(255 255 255 / .34) 50%, transparent 62% 100%) 0 0 / 90px 100% repeat-x;
+  opacity: .7;
+  mix-blend-mode: screen;
+  animation: vp-energy-flow 2.6s linear infinite;
+  pointer-events: none;
+}
+@keyframes vp-energy-flow {
+  to { background-position: 44px 50%, 68px 30%, 180px 0; }
+}
+@keyframes vp-energy-head {
+  0%, 100% { transform: translate(20%, -50%) scale(.82); opacity: .72; }
+  50% { transform: translate(20%, -50%) scale(1.18); opacity: 1; }
+}
 .vp-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -142,10 +189,15 @@
 .app.wt.margin-reduce .vp *,
 .app.wt.margin-ui-still .vp *,
 .vp.vp-still * { transition: none !important; }
+:is(.app.wt.margin-reduce, .app.wt.margin-ui-still, .vp.vp-still) .vp-bar > i::before,
+:is(.app.wt.margin-reduce, .app.wt.margin-ui-still, .vp.vp-still) .vp-bar > i::after {
+  animation: none !important;
+}
 @media (max-width: 760px) {
   .vp:not(.vp-docked) { right: 12px; bottom: 12px; width: calc(100vw - 24px); max-width: none; }
   .vp:not(.vp-docked)[data-minimized="true"] { width: min(240px, calc(100vw - 24px)); }
 }
 @media (prefers-reduced-motion: reduce) {
   .vp * { transition: none !important; }
+  .vp-bar > i::before, .vp-bar > i::after { animation: none !important; }
 }
