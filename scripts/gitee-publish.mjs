@@ -184,8 +184,17 @@ export function parseCliArgs(argv = [], env = process.env) {
   return parsed;
 }
 
-// 仅发行附件走 runner 的 curl。令牌随 multipart 由 stdin 输入，禁止跟随重定向或重放 POST。
+// 仅发行附件走 runner 的 curl。公开下载可跳转到 CDN，带令牌的 POST 禁止重定向或重放。
 async function fetchGitee(url, init) {
+  if (init.publicZipSize) {
+    const { status, stdout, error } = childProcess.spawnSync('curl', [
+      '--disable', '--silent', '--fail', '--proto', '=https', '--location', '--max-redirs', '4',
+      '--connect-timeout', '45', '--max-time', '900', '--max-filesize', String(init.publicZipSize), url,
+    ], { maxBuffer: init.publicZipSize, windowsHide: true });
+    if (error) throw error;
+    if (status !== 0) throw new Error(`Public Gitee download failed (curl ${status})`);
+    return new Response(stdout);
+  }
   if (!(init.body instanceof FormData)) return fetch(url, init);
   const form = new Response(init.body);
   const { status, stdout, error } = childProcess.spawnSync('curl', [
@@ -374,7 +383,7 @@ export async function publishGiteeRelease({
       // 补传时从公开地址核对同名同大小的文件。下载可能跳转到 CDN，不能携带 API 令牌。
       if (duplicates.length === 1 && duplicates[0].size === buffer.length) {
         const url = `https://gitee.com/${owner}/${repo}/releases/download/${encodeURIComponent(releaseTag)}/${encodeURIComponent(fileName)}`;
-        const remote = await fetchImpl(url, { signal: AbortSignal.timeout(900_000) });
+        const remote = await fetchImpl(url, { method: 'GET', publicZipSize: buffer.length });
         if (remote.status !== 200 || !buffer.equals(Buffer.from(await remote.arrayBuffer()))) {
           throw new Error(`Could not verify existing Gitee attachment (${fileName}), leaving it untouched.`);
         }
