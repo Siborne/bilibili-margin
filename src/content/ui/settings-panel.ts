@@ -300,8 +300,7 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
   const watchHdLayoutT = toggle(s0.watchHdLayout, 'HD 分栏布局', (v) => save({ watchHdLayout: v }));
   const watchHdWidthS = segmented<string>([['360', '360px'], ['400', '400px'], ['440', '440px']], String(s0.watchHdWidth), (v) => save({ watchHdWidth: Number(v) as Settings['watchHdWidth'] }));
   const watchHdTabS = segmented<Settings['watchHdTab']>([['comments', '评论'], ['recommend', '相关推荐']], s0.watchHdTab, (v) => save({ watchHdTab: v }));
-  const spdK = toggle(s0.speedKeys, '倍速快捷键', (v) => save({ speedKeys: v }));
-  const spdC = toggle(s0.speedControl, '播放器倍速菜单', (v) => save({ speedControl: v }));
+  const spdK = toggle(s0.speedKeys, '播放器倍速菜单', (v) => save({ speedKeys: v }));
   const treeT = toggle(s0.replyTree, '楼中楼对话树', (v) => save({ replyTree: v }));
   const msgT = toggle(s0.msgRemind, '消息提醒', (v) => save({ msgRemind: v }));
   const tabRefreshT = toggle(s0.tabRefresh, '点击分类标签刷新列表', (v) => save({ tabRefresh: v }));
@@ -835,8 +834,7 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
     row('连播方式扩展', '开启后可分别控制合集、分P、番剧与推荐的连播，需把官方「播放方式」设为自动切集', autoExtT),
     row('自动网页全屏', '有播放器的页面打开后自动铺满浏览器窗口，按 Esc 退出', autoW),
     row('网页全屏时可滚动', '网页全屏下往下滚就能看评论，播放器跟着滚走', webS),
-    row('倍速快捷键', 'X 减速、C 加速（每次 0.1×），Z 在当前倍速和 1× 之间切换', spdK),
-    row('播放器倍速菜单', '默认关闭。在播放器控制栏显示「倍速」按钮，可快速选择 0.5×–4×、按 0.1× 微调或输入自定义倍速', spdC),
+    row('播放器倍速菜单', '用自定义倍速菜单替换 B 站原生倍速按钮，并启用 X 减速、C 加速、Z 在 1× 与上次倍速间切换', spdK),
     row('楼中楼对话树', '展开的楼中楼按「谁回复谁」缩进排列，用细线连起来，最多缩进三层', treeT),
     row('弹幕空降', h('span', {}, '默认关闭；点击带下划线的弹幕时间跳转，可撤销。只在本机解析。'), airT),
     row('弹幕跳转建议', '默认关闭；普通 BV 视频中至少 3 个不同发送者给出相同空降时间时提示，点击跳转，可撤销。仅从 B 站读取当前分 P 的弹幕。', jumpT),
@@ -923,7 +921,7 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
     [videoProgressT, 'videoProgress'], [videoProgressModeS, 'videoProgressMode'],
     [watchHeaderHideT, 'watchHeaderHide'], [watchHdLayoutT, 'watchHdLayout'], [watchHdWidthS, 'watchHdWidth'], [watchHdTabS, 'watchHdTab'], [glowT, 'videoGlow'], [endRecsT, 'hideEndRecs'], [cornersT, 'playerCorners'], [rtxCompatT, 'rtxCompat'], [hdrEnhanceT, 'hdrEnhance'],
     [hdrStrengthS, 'hdrStrength'], [cfsS, 'commentSize'], [opacityS, 'commentOpacity'], [wideT, 'wide'], [autoExtT, 'autoplayExt'], [autoW, 'autoWeb'],
-    [webS, 'webScroll'], [spdK, 'speedKeys'], [spdC, 'speedControl'], [treeT, 'replyTree'], [airT, 'danmakuAirborne'], [jumpT, 'danmakuJump'], [cdnList, 'cdn'],
+    [webS, 'webScroll'], [spdK, 'speedKeys'], [treeT, 'replyTree'], [airT, 'danmakuAirborne'], [jumpT, 'danmakuJump'], [cdnList, 'cdn'],
     [kw, { filters: 'keywords' }], [ups, { filters: 'ups' }], [views, { filters: 'minViews' }], [dur, { filters: 'minDuration' }],
     [adsT, 'hideAds'], [sponsorT, 'sponsorSkip'], [externalT, 'privacyExternal'], [updateInterval, 'updateInterval'],
     [historyT, 'searchHistory'], [appT, 'appFeed'], [rankT, 'rerank'],
@@ -1023,7 +1021,6 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
       watchHdWidthS.set(String(s.watchHdWidth));
       watchHdTabS.set(s.watchHdTab);
       spdK.setAttribute('aria-checked', String(s.speedKeys));
-      spdC.setAttribute('aria-checked', String(s.speedControl));
       treeT.setAttribute('aria-checked', String(s.replyTree));
       msgT.setAttribute('aria-checked', String(s.msgRemind));
       adsT.setAttribute('aria-checked', String(s.hideAds));

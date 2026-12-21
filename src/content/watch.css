@@ -688,6 +688,10 @@ html:is(.margin-watch, .margin-festival) .m-hdr-btn span::before {
 html:is(.margin-watch, .margin-festival) .m-hdr-btn[aria-pressed="true"] span { color: #ffd380; border-color: currentColor; }
 html:is(.margin-watch, .margin-festival) .m-hdr-btn[aria-pressed="true"] span::before { opacity: 1; }
 /* 播放倍速：控制栏按钮 + 播放器内弹出菜单 */
+html:is(.margin-watch, .margin-festival) .bpx-player-container.margin-speed-enabled
+  :is(.bpx-player-ctrl-playbackrate, .bpx-player-ctrl-playbackrate-unlogin, .bpx-player-ctrl-playbackrate-menu) {
+  display: none !important;
+}
 html:is(.margin-watch, .margin-festival) .bpx-player-ctrl-btn.m-speed-btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 5px;
   width: auto; min-width: 68px; padding: 0 4px; border: 0; background: transparent;

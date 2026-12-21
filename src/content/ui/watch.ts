@@ -284,7 +284,7 @@ export class WatchSkin {
       if (prev.videoGlow !== s.videoGlow) this.syncGlow?.();
       this.hdr?.update(s);
       this.hd?.update(s);
-      if (prev.speedControl !== s.speedControl) this.videoSpeed?.setEnabled(s.speedControl);
+      if (prev.speedKeys !== s.speedKeys) this.videoSpeed?.setEnabled(s.speedKeys);
       if (this.kind === 'watch' && (s.videoProgress !== prev.videoProgress || s.videoProgressMode !== prev.videoProgressMode ||
           s.reduceMotion !== prev.reduceMotion || s.uiEffects !== prev.uiEffects)) void this.syncVideoProgress();
     }
@@ -783,7 +783,7 @@ export class WatchSkin {
     }, { capture: true, signal });
     if (this.kind === 'watch') {
       this.videoSpeed = new VideoSpeedController(volTip);
-      this.videoSpeed.setEnabled(this.settings.speedControl);
+      this.videoSpeed.setEnabled(this.settings.speedKeys);
     }
     if (this.kind === 'watch' || this.kind === 'festival') syncVideo = this.watchVideo(volTip);
     this.screenSync = () => sync(true);

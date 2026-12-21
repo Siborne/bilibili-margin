@@ -30,7 +30,7 @@ try {
 
   await settings({
     intro: false, weather: false, footprint: false, bg: { mode: 'off' },
-    theme: 'light', autoWeb: false, wide: false, speedKeys: true, speedControl: false,
+    theme: 'light', autoWeb: false, wide: false, speedKeys: true,
   });
 
   const page = await context.newPage();
@@ -46,6 +46,7 @@ try {
           </div>
         </div>
         <div class="bpx-player-control-bottom-right">
+          <button class="bpx-player-ctrl-playbackrate" type="button">1.0x</button>
           <button class="bpx-player-ctrl-wide" type="button">宽屏</button>
           <button class="bpx-player-ctrl-web" type="button">网页全屏</button>
         </div>`;
@@ -58,18 +59,8 @@ try {
   const menu = page.locator('.bpx-player-container .m-speed-menu');
   const rate = () => page.locator('.bpx-player-video-wrap video').evaluate((video) => video.playbackRate);
 
-  await page.waitForTimeout(300);
-  assert.equal(await button.count(), 0, 'the speed menu is off by default');
-  await page.locator('#margin-watch-top .hd-settings').click();
-  const dialog = page.getByRole('dialog', { name: '设置', exact: true });
-  await dialog.getByRole('tab', { name: '播放页', exact: true }).click();
-  const control = dialog.getByRole('switch', { name: '播放器倍速菜单', exact: true });
-  assert.equal(await control.getAttribute('aria-checked'), 'false');
-  await control.click();
-  await page.keyboard.press('Escape');
-  await dialog.waitFor({ state: 'hidden' });
-
   await button.waitFor({ state: 'visible' });
+  assert.equal(await page.locator('.bpx-player-ctrl-playbackrate').isVisible(), false, 'native speed button is hidden while the custom speed menu is on');
   assert.equal(await button.getAttribute('aria-label'), '播放倍速 1×');
   assert.equal(await button.locator('.m-speed-value').textContent(), '1×');
   assert.equal(await menu.isVisible(), false);
@@ -127,7 +118,7 @@ try {
 
   await menu.getByRole('button', { name: '恢复 1×', exact: true }).click();
   assert.equal(await rate(), 1);
-  await button.click();
+  await page.mouse.move(4, 4);
   await menu.waitFor({ state: 'hidden' });
 
   await page.keyboard.press('c');
@@ -166,32 +157,33 @@ try {
   checks.push('menu closes with Escape and outside clicks');
 
   await page.locator('#margin-watch-top .hd-settings').click();
+  const dialog = page.getByRole('dialog', { name: '设置', exact: true });
   await dialog.getByRole('tab', { name: '播放页', exact: true }).click();
-  const keys = dialog.getByRole('switch', { name: '倍速快捷键', exact: true });
-  assert.equal(await keys.getAttribute('aria-checked'), 'true');
+  const control = dialog.getByRole('switch', { name: '播放器倍速菜单', exact: true });
   assert.equal(await control.getAttribute('aria-checked'), 'true');
-  await keys.click();
-  await page.waitForFunction(() => document.getElementById('margin-watch-top').shadowRoot
-    .querySelector('[aria-label="倍速快捷键"]')?.getAttribute('aria-checked') === 'false');
-  await page.waitForTimeout(150);
-  assert.equal(await button.isVisible(), true, 'disabling shortcut keys keeps the player menu');
-  await page.waitForFunction(() => document.getElementById('margin-watch-top').shadowRoot
-    .querySelector('[aria-label="倍速快捷键"]')?.getAttribute('aria-checked') === 'false');
+  assert.equal(await dialog.getByRole('switch', { name: '倍速快捷键', exact: true }).count(), 0);
   const beforeShortcut = await rate();
-  await page.keyboard.press('c');
-  assert.equal(await rate(), beforeShortcut, `disabled shortcut keys do not change the rate (stored=${JSON.stringify(await stored())}, focused=${await page.evaluate(() => document.activeElement?.outerHTML.slice(0, 80))})`);
   await control.click();
   await page.waitForFunction(() => !document.querySelector('.m-speed-btn'));
-  assert.equal((await stored()).speedControl, false);
+  assert.equal((await stored()).speedKeys, false);
+  assert.equal(await page.locator('.bpx-player-ctrl-playbackrate').isVisible(), true, 'native speed button returns when the custom speed menu is off');
+  await page.keyboard.press('c');
   await control.click();
+  assert.equal(await rate(), beforeShortcut, 'the unified setting disables the speed shortcuts too');
   await button.waitFor({ state: 'visible' });
-  checks.push('shortcut keys and the player menu are independent settings');
+  assert.equal(await page.locator('.bpx-player-ctrl-playbackrate').isVisible(), false);
+  await page.keyboard.press('c');
+  assert.notEqual(await rate(), beforeShortcut, 'the unified setting enables both the menu and shortcuts');
+  checks.push('one setting replaces the native control and enables the menu and shortcuts together');
 
   await page.keyboard.press('Escape');
   await dialog.waitFor({ state: 'hidden' });
-  await button.click();
+  await button.hover();
   await menu.waitFor({ state: 'visible' });
   await page.screenshot({ path: join(out, 'menu.png') });
+  await page.mouse.move(4, 4);
+  await menu.waitFor({ state: 'hidden' });
+  checks.push('the speed menu opens on hover and closes after the pointer leaves');
   assert.deepEqual(errors, []);
   checks.forEach((check) => console.log('PASS ' + check));
 } finally {

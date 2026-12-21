@@ -29,10 +29,13 @@ export class VideoSpeedController {
   private readonly customInput: HTMLInputElement;
 
   private video: HTMLVideoElement | null = null;
+  private player: HTMLElement | null = null;
   private shortcut: Shortcut | undefined;
   private committing = false;
   private enabled = true;
   private open = false;
+  private hoverOpen = false;
+  private closeTimer = 0;
   private disposed = false;
   private observer: MutationObserver | null = null;
   private syncFrame = 0;
@@ -53,7 +56,14 @@ export class VideoSpeedController {
     }, h('span', { class: 'm-speed-label' }, '倍速'), this.valueEl);
     this.button.addEventListener('click', (event) => {
       event.stopPropagation();
+      if (this.open && this.hoverOpen && event.detail > 0) return;
       this.setOpen(!this.open);
+    });
+    this.button.addEventListener('pointerenter', (event) => {
+      if (event.pointerType === 'mouse') this.openFromHover();
+    });
+    this.button.addEventListener('pointerleave', (event) => {
+      if (event.pointerType === 'mouse') this.scheduleHoverClose();
     });
     this.button.addEventListener('contextmenu', (event) => {
       event.preventDefault();
@@ -145,6 +155,10 @@ export class VideoSpeedController {
       increase),
     h('p', { class: 'm-speed-foot' }, 'X 减速 · C 加速 · Z 在 1× 与上次倍速间切换'));
     this.menu.addEventListener('click', (event) => event.stopPropagation());
+    this.menu.addEventListener('pointerenter', () => this.holdHoverOpen());
+    this.menu.addEventListener('pointerleave', (event) => {
+      if (event.pointerType === 'mouse') this.scheduleHoverClose();
+    });
 
     document.addEventListener('pointerdown', (event) => {
       if (!this.open || !(event.target instanceof Node)) return;
@@ -166,10 +180,12 @@ export class VideoSpeedController {
     if (enabled === this.enabled) return;
     this.enabled = enabled;
     if (!enabled) {
+      this.clearHoverClose();
       this.setOpen(false);
       this.releaseShortcut();
       this.button.remove();
       this.menu.remove();
+      this.markPlayer(null);
       return;
     }
     this.sync();
@@ -186,11 +202,13 @@ export class VideoSpeedController {
     this.disposed = true;
     this.lifetime.abort();
     this.releaseShortcut();
+    this.clearHoverClose();
     this.observer?.disconnect();
     this.observer = null;
     cancelAnimationFrame(this.syncFrame);
     this.button.remove();
     this.menu.remove();
+    this.markPlayer(null);
   }
 
   private scheduleSync(): void {
@@ -212,10 +230,12 @@ export class VideoSpeedController {
     if (!container || !controls) {
       this.button.remove();
       this.menu.remove();
+      this.markPlayer(null);
       this.video = video;
       return;
     }
 
+    this.markPlayer(container);
     if (video !== this.video) {
       this.releaseShortcut();
       this.video = video;
@@ -267,9 +287,38 @@ export class VideoSpeedController {
     this.open = open;
     this.menu.hidden = !open;
     this.button.setAttribute('aria-expanded', String(open));
-    if (!open) return;
+    if (!open) {
+      this.hoverOpen = false;
+      this.clearHoverClose();
+      return;
+    }
     this.paint(this.current());
     this.positionMenu();
+  }
+
+  private openFromHover(): void {
+    if (this.disposed || !this.enabled) return;
+    this.clearHoverClose();
+    this.hoverOpen = true;
+    this.setOpen(true);
+  }
+
+  private holdHoverOpen(): void {
+    this.clearHoverClose();
+  }
+
+  private scheduleHoverClose(): void {
+    this.clearHoverClose();
+    this.closeTimer = window.setTimeout(() => {
+      this.closeTimer = 0;
+      this.setOpen(false);
+    }, 180);
+  }
+
+  private clearHoverClose(): void {
+    if (!this.closeTimer) return;
+    window.clearTimeout(this.closeTimer);
+    this.closeTimer = 0;
   }
 
   private positionMenu(): void {
@@ -277,7 +326,7 @@ export class VideoSpeedController {
     if (!container || !this.open) return;
     const box = container.getBoundingClientRect();
     const button = this.button.getBoundingClientRect();
-    const gap = 8;
+    const gap = 28;
     const above = Math.max(0, button.top - box.top - gap - 8);
     this.menu.style.maxHeight = `${Math.max(88, Math.floor(above))}px`;
     const menu = this.menu.getBoundingClientRect();
@@ -369,6 +418,12 @@ export class VideoSpeedController {
       event.stopPropagation();
       this.setOpen(false);
     }
+  }
+
+  private markPlayer(container: HTMLElement | null): void {
+    if (this.player && this.player !== container) this.player.classList.remove('margin-speed-enabled');
+    this.player = container;
+    if (container) container.classList.add('margin-speed-enabled');
   }
 
   private videoKey(): string {
