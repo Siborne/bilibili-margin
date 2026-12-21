@@ -1,4 +1,5 @@
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import childProcess from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -179,6 +180,82 @@ describe('gitee-publish', () => {
   });
 
   describe('creating and updating releases', () => {
+    it.each([
+      { status: 0, receipt: '503 408', expected: /attachment upload .*HTTP 503: \*\*\*$/ },
+      { status: 28, receipt: '000 120', expected: /curl 28.*120 bytes/ },
+    ])('keeps upload credentials on stdin and reports $receipt without retrying', async ({ status, receipt, expected }) => {
+      const zip = join(tempDir, 'margin.zip');
+      const bytes = Buffer.from([0x50, 0x4b, 0, 0xff, 0x0a]);
+      await writeFile(zip, bytes);
+      const token = makeSecretToken();
+      const fetchMock = vi.fn()
+        .mockResolvedValueOnce(jsonResponse({ id: 7, name: 'test', body: 'test' }))
+        .mockResolvedValueOnce(jsonResponse([]));
+      vi.stubGlobal('fetch', fetchMock);
+      const post = vi.spyOn(childProcess, 'spawnSync').mockReturnValue({
+        status, stdout: token + '\n' + receipt, stderr: token,
+      });
+      try {
+        await expect(publishGiteeRelease({
+          env: { GITEE_TOKEN: token, GITEE_REPO: 'owner/repo' },
+          tag: 'test', name: 'test', notes: 'test', files: [zip],
+        })).rejects.toThrow(expected);
+        expect(fetchMock).toHaveBeenCalledTimes(2);
+        expect(post).toHaveBeenCalledOnce();
+        const [command, args, options] = post.mock.calls[0];
+        expect(command).toBe('curl');
+        expect(args.at(-1)).toBe('https://gitee.com/api/v5/repos/owner/repo/releases/7/attach_files');
+        expect(args.join(' ')).not.toContain(token);
+        expect(args).toContain('@-');
+        expect(args).not.toContain('--location');
+        // The cross-region runner sent 12,779,520 bytes in 600 seconds. Allow a full ZIP on a slower route.
+        expect(Number(args[args.indexOf('--max-time') + 1]) * 10_000).toBeGreaterThan(16_403_467);
+        expect(Number(args[args.indexOf('--speed-time') + 1])).toBeGreaterThan(0);
+        const headers = [args[args.indexOf('--header') + 1].split(': ')];
+        const form = await new Response(options.input, { headers }).formData();
+        expect(form.get('access_token')).toBe(token);
+        const file = form.get('file') as File;
+        expect(file.name).toBe('margin.zip');
+        expect(file.type).toBe('application/zip');
+        expect(Buffer.from(await file.arrayBuffer())).toEqual(bytes);
+      } finally {
+        post.mockRestore();
+        vi.unstubAllGlobals();
+      }
+    });
+
+    it.each([0, 28])('uses bounded unauthenticated HTTPS for public ZIP redirects (curl %i)', async status => {
+      const zip = join(tempDir, 'margin.zip');
+      const bytes = Buffer.from([0x50, 0x4b, 0, 0xff]);
+      await writeFile(zip, bytes);
+      const token = makeSecretToken();
+      const fetchMock = vi.fn()
+        .mockResolvedValueOnce(jsonResponse({ id: 7, name: 'test', body: 'test' }))
+        .mockResolvedValueOnce(jsonResponse([{ id: 5, name: 'margin.zip', size: bytes.length }]));
+      vi.stubGlobal('fetch', fetchMock);
+      const get = vi.spyOn(childProcess, 'spawnSync').mockReturnValue({ status, stdout: bytes });
+      try {
+        const result = publishGiteeRelease({
+          env: { GITEE_TOKEN: token, GITEE_REPO: 'owner/repo' },
+          tag: 'test', name: 'test', notes: 'test', files: [zip], logger: { log: vi.fn() },
+        });
+        if (status) await expect(result).rejects.toThrow(/download.*curl 28/);
+        else await expect(result).resolves.toMatchObject({ uploadedFiles: [] });
+        expect(fetchMock).toHaveBeenCalledTimes(2);
+        expect(get).toHaveBeenCalledTimes(1);
+        const [cmd, args, options] = get.mock.calls[0];
+        expect(cmd).toBe('curl');
+        expect(args).toEqual(expect.arrayContaining(['--location', '--max-redirs', '--proto', '=https']));
+        expect(args.at(-1)).toBe('https://gitee.com/owner/repo/releases/download/test/margin.zip');
+        expect(args.join(' ')).not.toContain(token);
+        expect(args).not.toContain('--header');
+        expect(options.input).toBeUndefined();
+      } finally {
+        get.mockRestore();
+        vi.unstubAllGlobals();
+      }
+    });
+
     it('creates a new Release on 404 and uploads both ZIP attachments without token in URLs', async () => {
       const token = makeSecretToken();
       const notesPath = join(tempDir, 'release-notes.md');
@@ -254,6 +331,39 @@ describe('gitee-publish', () => {
         expect(upload.body).toBeInstanceOf(FormData);
         expect(upload.headers['Content-Type']).toBeUndefined();
       }
+    });
+
+    it.each([
+      ['same', 200, true],
+      ['diff', 200, false],
+      ['same', 403, false],
+    ])('checks existing ZIP bytes without credentials before backfilling (%s, %i)', async (body, status, matches) => {
+      const chrome = join(tempDir, 'margin.zip');
+      const firefox = join(tempDir, 'margin-firefox.zip');
+      await writeFile(chrome, 'same');
+      await writeFile(firefox, 'missing');
+      const fetchMock = vi.fn()
+        .mockResolvedValueOnce(jsonResponse({ id: 42, name: 'test', body: 'test' }))
+        .mockResolvedValueOnce(jsonResponse([{ id: 10, name: 'margin.zip', size: 4 }]))
+        .mockResolvedValueOnce(new Response(body, { status }))
+        .mockResolvedValueOnce(jsonResponse({ id: 11 }, 201));
+      const result = publishGiteeRelease({
+        env: { GITEE_TOKEN: makeSecretToken(), GITEE_REPO: 'owner/repo' },
+        tag: 'test', name: 'test', notes: 'test', files: [chrome, firefox],
+        fetchImpl: fetchMock, logger: { log: vi.fn() },
+      });
+      if (matches) {
+        await expect(result).resolves.toMatchObject({ uploadedFiles: ['margin-firefox.zip'] });
+        const upload = fetchMock.mock.calls[3][1];
+        expect(upload.method).toBe('POST');
+        expect(upload.body.get('file').name).toBe('margin-firefox.zip');
+      } else {
+        await expect(result).rejects.toThrow(/verify.*margin\.zip/);
+      }
+      const [url, init] = fetchMock.mock.calls[2];
+      expect(url).toBe('https://gitee.com/owner/repo/releases/download/test/margin.zip');
+      expect(init.headers).toBeUndefined();
+      expect(fetchMock).toHaveBeenCalledTimes(matches ? 4 : 3);
     });
 
     it('reuses an existing Release, patches changed notes, and replaces duplicate attachments only', async () => {

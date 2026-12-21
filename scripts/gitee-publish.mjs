@@ -2,6 +2,7 @@
 // 需环境变量 GITEE_TOKEN 与 GITEE_REPO（owner/repo，或同时提供 GITEE_OWNER）。
 // 凭据不完整时跳过并返回退出码 0，避免阻断主仓库发布流程。
 import { readFile } from 'node:fs/promises';
+import childProcess from 'node:child_process';
 import { basename } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -183,6 +184,34 @@ export function parseCliArgs(argv = [], env = process.env) {
   return parsed;
 }
 
+// 仅发行附件走 runner 的 curl。公开下载可跳转到 CDN，带令牌的 POST 禁止重定向或重放。
+async function fetchGitee(url, init) {
+  if (init.publicZipSize) {
+    const { status, stdout, error } = childProcess.spawnSync('curl', [
+      '--disable', '--silent', '--fail', '--proto', '=https', '--location', '--max-redirs', '4',
+      '--connect-timeout', '45', '--max-time', '900', '--max-filesize', String(init.publicZipSize), url,
+    ], { maxBuffer: init.publicZipSize, windowsHide: true });
+    if (error) throw error;
+    if (status !== 0) throw new Error(`Public Gitee download failed (curl ${status})`);
+    return new Response(stdout);
+  }
+  if (!(init.body instanceof FormData)) return fetch(url, init);
+  const form = new Response(init.body);
+  const { status, stdout, error } = childProcess.spawnSync('curl', [
+    '--disable', '--silent', '--proto', '=https', '--connect-timeout', '20', '--max-time', '3600',
+    '--speed-limit', '2048', '--speed-time', '120',
+    '--header', 'Content-Type: ' + form.headers.get('content-type'),
+    '--data-binary', '@-', '--write-out', '\\n%{http_code} %{size_upload}', url,
+  ], {
+    input: Buffer.from(await form.arrayBuffer()), encoding: 'utf8', windowsHide: true,
+  });
+  if (error) throw error;
+  const split = stdout.lastIndexOf('\n');
+  const [code, sent] = stdout.slice(split + 1).split(' ').map(Number);
+  if (status !== 0 || split < 0 || !code) throw new Error(`curl ${status}, sent ${sent || 0} bytes`);
+  return new Response(stdout.slice(0, split) || null, { status: code });
+}
+
 /**
  * Publishes or updates a Gitee Release and replaces matching attachments idempotently.
  */
@@ -195,7 +224,7 @@ export async function publishGiteeRelease({
   target = 'main',
   prerelease = false,
   env = process.env,
-  fetchImpl = globalThis.fetch,
+  fetchImpl = fetchGitee,
   logger = console,
 } = {}) {
   const token = String(env.GITEE_TOKEN ?? '').trim();
@@ -341,6 +370,7 @@ export async function publishGiteeRelease({
     createdNew = true;
   }
 
+  const uploadedFiles = [];
   if (preparedFiles.length > 0) {
     const attachUrl = `${apiBase}/releases/${encodeURIComponent(releaseId)}/attach_files`;
     const listRes = await giteeRequest(attachUrl, { method: 'GET' }, 'attachment listing');
@@ -350,6 +380,16 @@ export async function publishGiteeRelease({
 
     for (const { fileName, buffer } of preparedFiles) {
       const duplicates = existingAssets.filter((asset) => asset?.name === fileName && asset?.id != null);
+      // 补传时从公开地址核对同名同大小的文件。下载可能跳转到 CDN，不能携带 API 令牌。
+      if (duplicates.length === 1 && duplicates[0].size === buffer.length) {
+        const url = `https://gitee.com/${owner}/${repo}/releases/download/${encodeURIComponent(releaseTag)}/${encodeURIComponent(fileName)}`;
+        const remote = await fetchImpl(url, { method: 'GET', publicZipSize: buffer.length });
+        if (remote.status !== 200 || !buffer.equals(Buffer.from(await remote.arrayBuffer()))) {
+          throw new Error(`Could not verify existing Gitee attachment (${fileName}), leaving it untouched.`);
+        }
+        logger.log(`Verified existing Gitee attachment (${fileName}), skipping upload.`);
+        continue;
+      }
       for (const asset of duplicates) {
         const deleteUrl = `${attachUrl}/${encodeURIComponent(asset.id)}`;
         const deleteRes = await giteeRequest(
@@ -364,18 +404,20 @@ export async function publishGiteeRelease({
 
       const form = new FormData();
       form.append('access_token', token);
-      form.append('file', new Blob([buffer]), fileName);
+      form.append('file', new Blob([buffer], { type: 'application/zip' }), fileName);
       const uploadRes = await giteeRequest(
         attachUrl,
         { method: 'POST', body: form },
         `attachment upload (${fileName})`,
       );
       if (!uploadRes.ok) await throwHttpError(`attachment upload (${fileName})`, uploadRes);
+      uploadedFiles.push(fileName);
+      logger.log(`Uploaded ${buffer.length} bytes to Gitee (${fileName})`);
     }
   }
 
   logger.log(
-    `Gitee release ${releaseTag} (${createdNew ? 'created' : 'updated'} id=${releaseId}) synced to ${owner}/${repo}; uploaded ${preparedFiles.length} attachment(s).`,
+    `Gitee release ${releaseTag} (${createdNew ? 'created' : 'updated'} id=${releaseId}) synced to ${owner}/${repo}; uploaded ${uploadedFiles.length} attachment(s).`,
   );
 
   return {
@@ -385,7 +427,7 @@ export async function publishGiteeRelease({
     tag: releaseTag,
     releaseId,
     created: createdNew,
-    uploadedFiles: preparedFiles.map((file) => file.fileName),
+    uploadedFiles,
   };
 }
 
@@ -395,7 +437,7 @@ export async function publishGiteeRelease({
 export async function runCli(argv = process.argv.slice(2), deps = {}) {
   const env = deps.env ?? process.env;
   const logger = deps.logger ?? console;
-  const fetchImpl = deps.fetchImpl ?? globalThis.fetch;
+  const fetchImpl = deps.fetchImpl ?? fetchGitee;
 
   try {
     const cliOptions = parseCliArgs(argv, env);
