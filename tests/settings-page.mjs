@@ -28,8 +28,8 @@ try {
   const focused = locator => locator.evaluate(el => el.getRootNode().activeElement === el);
   assert.equal(await modified.getAttribute('aria-pressed'), 'false');
   assert.equal(await badge.textContent(), '3', 'first lazy build includes theme, intro and background mode');
-  const tabs = dialog.getByRole('tab'); assert.equal(await tabs.count(), 8);
-  for (let i = 0; i < 8; i++) { await tabs.nth(i).click(); assert.equal(await dialog.getByRole('tabpanel').count(), 1); }
+  const tabs = dialog.getByRole('tab'); assert.equal(await tabs.count(), 9);
+  for (let i = 0; i < 9; i++) { await tabs.nth(i).click(); assert.equal(await dialog.getByRole('tabpanel').count(), 1); }
   const checkDialogSize = async () => {
     const viewport = page.viewportSize(), box = await dialog.boundingBox();
     assert(box.width <= 960 && box.height <= 680, `settings too large: ${box.width}x${box.height}`);
@@ -40,14 +40,14 @@ try {
   await checkDialogSize();
   await tabs.first().focus(); await page.keyboard.press('End'); assert.equal(await tabs.last().getAttribute('aria-selected'), 'true');
   await page.keyboard.press('Home'); assert.equal(await tabs.first().getAttribute('aria-selected'), 'true');
-  results.push('eight categories, single panel and keyboard navigation');
+  results.push('nine categories, single panel and keyboard navigation');
   await tabs.nth(1).click();
   const search = dialog.getByRole('searchbox', { name: '搜索设置' });
   await search.fill('搜索历史');
   await dialog.getByRole('switch', { name: '保存最近搜索', exact: true }).waitFor();
   await search.fill('播放器圆角');
   const corners = dialog.getByRole('switch', { name: '播放器圆角', exact: true });
-  await corners.waitFor(); assert.equal(await tabs.nth(4).getAttribute('aria-selected'), 'true');
+  await corners.waitFor(); assert.equal(await tabs.nth(5).getAttribute('aria-selected'), 'true');
   await corners.click();
   await page.waitForFunction(async () => {
     const button = document.querySelector('#margin-root')?.shadowRoot?.querySelector('[aria-label="播放器圆角"]');
@@ -83,15 +83,15 @@ try {
   await modified.click();
   assert.equal(await modified.getAttribute('aria-pressed'), 'true');
   assert.equal(await tabs.nth(1).getAttribute('data-count'), '3');
-  assert.equal(await tabs.nth(4).getAttribute('data-count'), '3');
-  assert.equal(await tabs.nth(5).getAttribute('data-count'), '2');
+  assert.equal(await tabs.nth(5).getAttribute('data-count'), '3');
+  assert.equal(await tabs.nth(6).getAttribute('data-count'), '2');
   assert.equal(await dialog.locator('[data-sec=appearance] [data-pref]:visible').count(), 3);
   assert.equal(await dialog.getByText('字体', { exact: true }).isVisible(), false);
   await search.fill('最低播放量');
   const viewRow = pref('filters.minViews'), viewSlider = viewRow.locator('input[type=range]');
   const viewDrawer = dialog.locator('.sd').filter({ has: page.locator('[data-pref="filters.minViews"]') });
   await viewSlider.waitFor();
-  assert.equal(await tabs.nth(5).getAttribute('data-count'), '1');
+  assert.equal(await tabs.nth(6).getAttribute('data-count'), '1');
   assert.equal(await tabs.nth(1).getAttribute('data-count'), null);
   assert.equal(await viewDrawer.locator('.sd-head').getAttribute('aria-expanded'), 'true');
   assert.equal(await viewDrawer.locator('.sd-in').evaluate(el => el.inert), false);
@@ -136,7 +136,7 @@ try {
   assert.equal(await modified.getAttribute('aria-pressed'), 'false');
   assert.equal(await tabs.nth(1).getAttribute('aria-selected'), 'true');
   assert.equal(await imageDrawer.getAttribute('aria-expanded'), 'true');
-  await tabs.nth(5).click();
+  await tabs.nth(6).click();
   assert.equal(await dialog.locator('.sd-head').filter({ hasText: '播放量与时长' }).getAttribute('aria-expanded'), 'false');
   await tabs.nth(1).click();
   const duration = await dialog.getByRole('tabpanel').evaluate(el => parseFloat(getComputedStyle(el).animationDuration) * 1000);
@@ -166,7 +166,7 @@ try {
   results.push('reduced motion, light theme and narrow tab navigation');
   await search.focus(); await page.keyboard.press('Escape'); await dialog.waitFor({ state: 'hidden' });
   await page.locator('#margin-root .top [aria-label="设置"]').click();
-  await tabs.nth(4).click(); assert.equal(await corners.getAttribute('aria-checked'), 'false');
+  await tabs.nth(5).click(); assert.equal(await corners.getAttribute('aria-checked'), 'false');
   for (const viewport of [{ width: 1920, height: 1080 }, { width: 1280, height: 600 }]) {
     await page.setViewportSize(viewport); await checkDialogSize();
     assert(await dialog.locator('.stg-body').evaluate(el => el.scrollHeight > el.clientHeight), 'long settings panel must scroll internally');
@@ -175,7 +175,7 @@ try {
   await tabs.nth(1).click();
   await modified.click();
   await search.fill('连播方式扩展');
-  assert.equal(await tabs.nth(4).getAttribute('aria-selected'), 'true');
+  assert.equal(await tabs.nth(5).getAttribute('aria-selected'), 'true');
   await dialog.getByRole('button', { name: '关闭', exact: true }).click();
   await page.locator('#margin-root .top [aria-label="设置"]').click();
   assert.equal(await tabs.nth(1).getAttribute('aria-selected'), 'true');
