@@ -184,6 +184,31 @@ try {
   await page.mouse.move(4, 4);
   await menu.waitFor({ state: 'hidden' });
   checks.push('the speed menu opens on hover and closes after the pointer leaves');
+
+  await page.locator('#margin-watch-top .hd-settings').click();
+  await dialog.getByRole('tab', { name: '播放页', exact: true }).click();
+  const remember = dialog.getByRole('switch', { name: '记住上次倍速', exact: true });
+  assert.equal(await remember.getAttribute('aria-checked'), 'false');
+  await remember.click();
+  assert.equal((await stored()).rememberSpeed, true);
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'hidden' });
+  await button.hover();
+  await menu.getByRole('menuitemradio', { name: '1.25×', exact: true }).click();
+  await page.mouse.move(4, 4);
+  await page.reload();
+  await page.locator('#margin-watch-top .top').waitFor({ state: 'attached' });
+  await button.waitFor({ state: 'visible' });
+  await page.waitForFunction(() => Math.abs(document.querySelector('video').playbackRate - 1.25) < 0.01);
+  assert.equal(await button.locator('.m-speed-value').textContent(), '1.25×');
+  await page.keyboard.press('c');
+  await page.waitForFunction(() => Math.abs(document.querySelector('video').playbackRate - 1.4) < 0.01);
+  await page.reload();
+  await page.locator('#margin-watch-top .top').waitFor({ state: 'attached' });
+  await button.waitFor({ state: 'visible' });
+  await page.waitForFunction(() => Math.abs(document.querySelector('video').playbackRate - 1.4) < 0.01);
+  assert.equal(await button.locator('.m-speed-value').textContent(), '1.4×');
+  checks.push('remember last speed restores menu and shortcut choices after reload');
   assert.deepEqual(errors, []);
   checks.forEach((check) => console.log('PASS ' + check));
 } finally {

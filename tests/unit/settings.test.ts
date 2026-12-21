@@ -161,6 +161,14 @@ describe('settings 迁移（merge / loadSettings）', () => {
     expect(sanitizeSettings({ videoProgressMode: 'other' })?.videoProgressMode).toBe('floating');
     expect(sanitizeSettings({ videoProgressMode: true })?.videoProgressMode).toBe('floating');
   });
+  it('记住上次倍速默认关闭，导入和保存仅接受布尔值', async () => {
+    expect(DEFAULTS.rememberSpeed).toBe(false);
+    expect((await loadSettings()).rememberSpeed).toBe(false);
+    await saveSettings({ rememberSpeed: true });
+    expect((await loadSettings()).rememberSpeed).toBe(true);
+    expect(sanitizeSettings({ rememberSpeed: true })?.rememberSpeed).toBe(true);
+    expect(sanitizeSettings({ rememberSpeed: 'true' })?.rememberSpeed).toBe(false);
+  });
   it('播放页 HD 分栏布局及右侧栏宽度 / 默认标签默认关闭并校验合法枚举', async () => {
     expect(DEFAULTS).toMatchObject({ watchHdLayout: false, watchHdWidth: 400, watchHdTab: 'comments' });
     await saveSettings({ watchHdLayout: true, watchHdWidth: 440, watchHdTab: 'recommend' });

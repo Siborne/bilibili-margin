@@ -9,10 +9,28 @@ const SPEED_MIN = 0.1;
 const SPEED_MAX = 16;
 const PRESETS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4] as const;
 const LABEL = '播放倍速';
+const STORAGE_KEY = 'margin:video-speed';
 
 const roundRate = (value: number): number => Math.round(value * 100) / 100;
 const clampRate = (value: number): number => Math.min(SPEED_MAX, Math.max(SPEED_MIN, roundRate(value)));
 const formatRate = (value: number): string => `${Number(value.toFixed(2))}×`;
+
+function readStoredSpeed(): number | null {
+  try {
+    const value = Number(localStorage.getItem(STORAGE_KEY));
+    return Number.isFinite(value) && value >= SPEED_MIN && value <= SPEED_MAX ? roundRate(value) : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredSpeed(rate: number): void {
+  try {
+    localStorage.setItem(STORAGE_KEY, String(clampRate(rate)));
+  } catch {
+    /* Storage may be disabled in private mode. */
+  }
+}
 
 type Shortcut = {
   video: HTMLVideoElement;
@@ -43,7 +61,7 @@ export class VideoSpeedController {
   private mediaEvents: AbortController | null = null;
   private readonly lifetime = new AbortController();
 
-  constructor(private readonly tip: (text: string) => void) {
+  constructor(private readonly tip: (text: string) => void, private remember = false) {
     const { signal } = this.lifetime;
     this.valueEl = h('span', { class: 'm-speed-value' }, '1×');
     this.button = h('button', {
@@ -197,6 +215,19 @@ export class VideoSpeedController {
     this.paint(this.current());
   }
 
+  setRemember(enabled: boolean): void {
+    if (enabled === this.remember) return;
+    this.remember = enabled;
+    if (enabled && this.enabled) {
+      const current = this.current();
+      if (current !== 1 || readStoredSpeed() === null) writeStoredSpeed(current);
+    }
+  }
+
+  rememberRate(rate: number): void {
+    if (this.remember) writeStoredSpeed(rate);
+  }
+
   private dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
@@ -239,6 +270,10 @@ export class VideoSpeedController {
     if (video !== this.video) {
       this.releaseShortcut();
       this.video = video;
+      if (video) {
+        this.bindVideo(video);
+        if (this.remember) this.restoreRemembered(video);
+      }
     }
     const before = controls.querySelector(':scope > .bpx-player-ctrl-wide')
       ?? controls.querySelector(':scope > .bpx-player-ctrl-web')
@@ -247,11 +282,7 @@ export class VideoSpeedController {
       controls.insertBefore(this.button, before);
     }
     if (this.menu.parentElement !== container) container.append(this.menu);
-    const currentVideo = this.video;
-    if (currentVideo && !currentVideo.hasAttribute('data-margin-speed-watch')) {
-      currentVideo.setAttribute('data-margin-speed-watch', '');
-      currentVideo.addEventListener('ratechange', () => this.paint(this.current()));
-    }
+    if (this.video) this.bindVideo(this.video);
     this.paint(this.current());
     if (this.open) this.positionMenu();
   }
@@ -360,6 +391,7 @@ export class VideoSpeedController {
     if (!video) return;
     this.install(video, next);
     this.paint(next);
+    this.rememberRate(next);
     if (!announce) return;
     const now = performance.now();
     if (now - this.lastTipAt < 120) return;
@@ -372,7 +404,7 @@ export class VideoSpeedController {
   }
 
   private install(video: HTMLVideoElement, rate: number): void {
-    if (this.shortcut && this.shortcut.video !== video) this.releaseShortcut();
+    if (this.shortcut && (this.shortcut.video !== video || this.shortcut.key !== this.videoKey())) this.releaseShortcut();
     if (!this.mediaEvents) {
       const events = this.mediaEvents = new AbortController();
       video.addEventListener('ratechange', this.checkShortcut, { signal: events.signal });
@@ -418,6 +450,26 @@ export class VideoSpeedController {
       event.stopPropagation();
       this.setOpen(false);
     }
+  }
+
+  private bindVideo(video: HTMLVideoElement): void {
+    if (video.hasAttribute('data-margin-speed-watch')) return;
+    video.setAttribute('data-margin-speed-watch', '');
+    video.addEventListener('ratechange', () => this.paint(this.current()), { signal: this.lifetime.signal });
+    video.addEventListener('loadstart', () => {
+      if (this.enabled && this.remember) this.restoreRemembered(video);
+    }, { signal: this.lifetime.signal });
+  }
+
+  private restoreRemembered(video: HTMLVideoElement): void {
+    const stored = readStoredSpeed();
+    if (stored === null) return;
+    if (this.shortcut?.key === this.videoKey() && video.playbackRate === stored && video.defaultPlaybackRate === stored) {
+      this.paint(stored);
+      return;
+    }
+    this.install(video, stored);
+    this.paint(stored);
   }
 
   private markPlayer(container: HTMLElement | null): void {
