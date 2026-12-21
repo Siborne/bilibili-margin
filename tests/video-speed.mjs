@@ -30,7 +30,7 @@ try {
 
   await settings({
     intro: false, weather: false, footprint: false, bg: { mode: 'off' },
-    theme: 'light', autoWeb: false, wide: false, speedKeys: true, speedControl: true,
+    theme: 'light', autoWeb: false, wide: false, speedKeys: true, speedControl: false,
   });
 
   const page = await context.newPage();
@@ -58,6 +58,17 @@ try {
   const menu = page.locator('.bpx-player-container .m-speed-menu');
   const rate = () => page.locator('.bpx-player-video-wrap video').evaluate((video) => video.playbackRate);
 
+  await page.waitForTimeout(300);
+  assert.equal(await button.count(), 0, 'the speed menu is off by default');
+  await page.locator('#margin-watch-top .hd-settings').click();
+  const dialog = page.getByRole('dialog', { name: '设置', exact: true });
+  await dialog.getByRole('tab', { name: '播放页', exact: true }).click();
+  const control = dialog.getByRole('switch', { name: '播放器倍速菜单', exact: true });
+  assert.equal(await control.getAttribute('aria-checked'), 'false');
+  await control.click();
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'hidden' });
+
   await button.waitFor({ state: 'visible' });
   assert.equal(await button.getAttribute('aria-label'), '播放倍速 1×');
   assert.equal(await button.locator('.m-speed-value').textContent(), '1×');
@@ -72,6 +83,15 @@ try {
   await menu.waitFor({ state: 'visible' });
   assert.equal(await button.getAttribute('aria-expanded'), 'true');
   assert.equal(await menu.locator('.m-speed-option').count(), 8);
+  const menuBox = await menu.boundingBox();
+  const buttonBox = await button.boundingBox();
+  assert(menuBox.y + menuBox.height <= buttonBox.y + 1, 'menu must sit above the speed button without covering controls');
+  const optionColors = await menu.locator('.m-speed-option').first().evaluate((element) => {
+    const style = getComputedStyle(element);
+    return { background: style.backgroundColor, color: style.color };
+  });
+  assert.notEqual(optionColors.background, 'rgb(239, 239, 239)', 'option must not use the native light button background');
+  assert.equal(optionColors.color, 'rgb(255, 255, 255)', 'option text must be clearly readable');
   assert.equal(await menu.locator('.m-speed-option[aria-checked="true"]').textContent(), '1×');
   assert.equal(await menu.locator('.m-speed-input').inputValue(), '1');
 
@@ -146,10 +166,8 @@ try {
   checks.push('menu closes with Escape and outside clicks');
 
   await page.locator('#margin-watch-top .hd-settings').click();
-  const dialog = page.getByRole('dialog', { name: '设置', exact: true });
   await dialog.getByRole('tab', { name: '播放页', exact: true }).click();
   const keys = dialog.getByRole('switch', { name: '倍速快捷键', exact: true });
-  const control = dialog.getByRole('switch', { name: '播放器倍速菜单', exact: true });
   assert.equal(await keys.getAttribute('aria-checked'), 'true');
   assert.equal(await control.getAttribute('aria-checked'), 'true');
   await keys.click();

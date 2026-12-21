@@ -14,7 +14,7 @@ Entries are grouped according to [Keep a Changelog](https://keepachangelog.com/e
 - Open followed anime and shows directly from the Favorites menu. (#342)
 - An optional progress card shows your playback position in a video or collection. Drag, minimize or dock it in the right column. It starts off and does not track time spent studying. (#345, #346)
 - Playback options include ambient light, hiding end-screen recommendations and comment background opacity. Select a search suggestion with the arrow keys and press Tab to continue editing. (#341)
-- The player control bar now includes a speed button and popover menu: pick 0.5×–4×, nudge by 0.1× or enter a custom rate from 0.1×–16×. The menu shares its current speed with the X / C / Z shortcuts, and both can be disabled separately under Settings → Playback.
+- The player control bar now includes an optional speed button and popover menu (off by default): pick 0.5×–4×, nudge by 0.1× or enter a custom rate from 0.1×–16×. The menu shares its current speed with the X / C / Z shortcuts, and both can be toggled separately under Settings → Playback.
 
 ### Changed
 

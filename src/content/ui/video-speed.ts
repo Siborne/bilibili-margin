@@ -152,6 +152,8 @@ export class VideoSpeedController {
       this.setOpen(false);
     }, { capture: true, signal });
     document.addEventListener('keydown', (event) => this.onKeydown(event), { capture: true, signal });
+    addEventListener('resize', () => { if (this.open) this.positionMenu(); }, { passive: true, signal });
+    document.addEventListener('scroll', () => { if (this.open) this.positionMenu(); }, { capture: true, passive: true, signal });
     document.addEventListener('fullscreenchange', () => this.setOpen(false), { signal });
     document.addEventListener('margin:page-dispose', () => this.dispose(), { once: true, signal });
 
@@ -231,6 +233,7 @@ export class VideoSpeedController {
       currentVideo.addEventListener('ratechange', () => this.paint(this.current()));
     }
     this.paint(this.current());
+    if (this.open) this.positionMenu();
   }
 
   private findVideo(): HTMLVideoElement | null {
@@ -266,7 +269,27 @@ export class VideoSpeedController {
     this.button.setAttribute('aria-expanded', String(open));
     if (!open) return;
     this.paint(this.current());
-    this.menu.querySelector<HTMLElement>('[aria-checked="true"]')?.scrollIntoView({ block: 'nearest' });
+    this.positionMenu();
+  }
+
+  private positionMenu(): void {
+    const container = this.menu.parentElement;
+    if (!container || !this.open) return;
+    const box = container.getBoundingClientRect();
+    const button = this.button.getBoundingClientRect();
+    const gap = 8;
+    const above = Math.max(0, button.top - box.top - gap - 8);
+    this.menu.style.maxHeight = `${Math.max(88, Math.floor(above))}px`;
+    const menu = this.menu.getBoundingClientRect();
+    const left = Math.max(8, Math.min(
+      button.right - box.left - menu.width,
+      Math.max(8, box.width - menu.width - 8),
+    ));
+    const top = Math.max(8, button.top - box.top - menu.height - gap);
+    this.menu.style.left = `${Math.round(left)}px`;
+    this.menu.style.top = `${Math.round(top)}px`;
+    this.menu.style.right = 'auto';
+    this.menu.style.bottom = 'auto';
   }
 
   private commitCustom(announce = true): void {

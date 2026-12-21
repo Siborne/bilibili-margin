@@ -119,7 +119,7 @@ export interface Settings {
   headerStatic: boolean;
   /** v0.49：播放页 X / C 减速加速 0.1×、Z 在当前倍速与 1× 之间切换（B 站评论建议） */
   speedKeys: boolean;
-  /** 播放器控制栏的倍速按钮与弹出菜单（默认开启） */
+  /** 播放器控制栏的倍速按钮与弹出菜单（默认关闭） */
   speedControl: boolean;
   /** v0.49：楼中楼按回复关系缩进成对话树（参考 BewlyCat，B 站评论建议） */
   replyTree: boolean;
@@ -262,7 +262,7 @@ export const DEFAULTS: Settings = {
   watchHdTab: 'comments',
   headerStatic: false,
   speedKeys: true,
-  speedControl: true,
+  speedControl: false,
   replyTree: true,
   cols: 0,
   homeDefaultTab: 'rcmd',
@@ -368,7 +368,7 @@ function merge(raw: (Partial<Settings> & { autoUpdate?: unknown; palette?: unkno
     },
     homeHide: Array.isArray(r.homeHide) ? HOME_BITS.filter((b) => r.homeHide!.includes(b)) : [],
     titleFont: r.titleFont === 'sans' ? 'sans' : 'serif',
-    speedControl: r.speedControl !== false,
+    speedControl: r.speedControl === true,
     theme: r.theme === 'light' || r.theme === 'dark' ? r.theme : 'auto',
     accent: r.accent === 'blue' || r.accent === 'pink' || r.accent === 'wallpaper' ? r.accent : 'classic',
     glass: r.glass === 'liquid' || r.glass === 'flat' ? r.glass : 'soft',
