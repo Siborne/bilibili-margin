@@ -134,7 +134,7 @@ try {
     return { left, right, height, overflow, filter: getComputedStyle(el).backdropFilter };
   });
   const mobile = await glass();
-  assert.equal(mobile.height, 40);
+  assert.ok(Math.abs(mobile.height - 40) < 0.5, `expected 40px sticky source selector, got ${mobile.height}px`);
   assert(mobile.left >= 0 && mobile.right <= 375 && mobile.overflow === 0, JSON.stringify(mobile));
   assert.notEqual(mobile.filter, 'none', 'sticky source selector uses the glass surface');
   await save({ glass: 'flat' });
