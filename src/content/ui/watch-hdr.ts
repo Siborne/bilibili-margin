@@ -4,10 +4,10 @@
  * activation and strength selection, and the renderer handles recovery after device loss.
  */
 import { loadSettings, saveSettings, type Settings } from '../../shared/settings';
+import { formatShortcut, isShortcutRecording, matchesShortcut, type ShortcutMap } from '../../shared/shortcuts';
 
 type Strength = Settings['hdrStrength'];
 const peaks: Record<Strength, number> = { soft: 1.45, standard: 1.85, vivid: 2.30 };
-const label = 'SDR 转 HDR 增强 (Alt+H)';
 
 const shader = /* wgsl */ `
 struct Params {
@@ -208,6 +208,7 @@ export class WatchHdrController {
   private feedbackUntil = 0;
   private button?: HTMLButtonElement;
   private video: HTMLVideoElement | null = null;
+  private shortcuts: ShortcutMap;
   private playback = new WatchHdrPlayback(() => {
     if (performance.now() < this.feedbackUntil) this.showMode();
   });
@@ -215,10 +216,10 @@ export class WatchHdrController {
   constructor(settings: Settings, private tip: (text: string) => void) {
     this.enabled = settings.hdrEnhance;
     this.strength = settings.hdrStrength;
+    this.shortcuts = settings.shortcuts;
     const { signal } = this.lifetime;
     document.addEventListener('keydown', event => {
-      if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.repeat || event.isComposing
-        || event.key.toLowerCase() !== 'h') return;
+      if (isShortcutRecording() || event.repeat || event.isComposing || !matchesShortcut(event, this.shortcuts.hdrToggle)) return;
       const target = event.composedPath()[0];
       if (target instanceof HTMLElement && (target.isContentEditable || target.matches('input, textarea, select'))) return;
       event.preventDefault();
@@ -240,6 +241,11 @@ export class WatchHdrController {
     if (!this.saving) this.enabled = settings.hdrEnhance;
     const changedStrength = this.strength !== settings.hdrStrength;
     this.strength = settings.hdrStrength;
+    this.shortcuts = settings.shortcuts;
+    if (this.button) {
+      this.button.title = this.label;
+      this.button.setAttribute('aria-label', this.label);
+    }
     this.sync(this.video);
     if (changedStrength) this.refreshFrame();
   }
@@ -268,6 +274,10 @@ export class WatchHdrController {
     } finally { this.saving = false; }
   }
 
+  private get label(): string {
+    return `SDR 转 HDR 增强 (${formatShortcut(this.shortcuts.hdrToggle)})`;
+  }
+
   sync(video: HTMLVideoElement | null): void {
     if (this.lifetime.signal.aborted) return;
     const player = video?.closest('.bpx-player-container') ?? document.querySelector('.bpx-player-container');
@@ -279,8 +289,8 @@ export class WatchHdrController {
         const button = this.button = document.createElement('button');
         button.type = 'button';
         button.className = 'bpx-player-ctrl-btn m-hdr-btn';
-        button.title = label;
-        button.setAttribute('aria-label', label);
+        button.title = this.label;
+        button.setAttribute('aria-label', this.label);
         const pill = document.createElement('span');
         pill.textContent = 'HDR';
         button.append(pill);

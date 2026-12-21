@@ -3,6 +3,7 @@ import {
   loadSettings, saveSettings, resetSettings, onSettingsChange, writeSettings, sanitizeSettings, normalizeHomeOrder, setSettingsMembership, replaceSettings,
   cleanFont, cleanHost, DEFAULTS, clampPaletteSpeed, redesignEnabled,
 } from '../../src/shared/settings';
+import { DEFAULT_SHORTCUTS } from '../../src/shared/shortcuts';
 
 /** chrome.storage.local 的最小模拟：loadSettings / saveSettings 只用到 get(KEY) / set */
 const store = new Map<string, unknown>();
@@ -168,6 +169,13 @@ describe('settings 迁移（merge / loadSettings）', () => {
     expect((await loadSettings()).rememberSpeed).toBe(true);
     expect(sanitizeSettings({ rememberSpeed: true })?.rememberSpeed).toBe(true);
     expect(sanitizeSettings({ rememberSpeed: 'true' })?.rememberSpeed).toBe(false);
+  });
+  it('快捷键使用默认值，保存与导入会规范化并补齐缺失项', async () => {
+    expect((await loadSettings()).shortcuts).toEqual(DEFAULT_SHORTCUTS);
+    await saveSettings({ shortcuts: { ...DEFAULT_SHORTCUTS, speedDown: 'J' } });
+    expect((await loadSettings()).shortcuts.speedDown).toBe('J');
+    expect(sanitizeSettings({ shortcuts: { speedDown: 'j', hdrToggle: 'bad', commandPalette: 'Mod+P' } })?.shortcuts)
+      .toMatchObject({ speedDown: 'J', hdrToggle: DEFAULT_SHORTCUTS.hdrToggle, commandPalette: 'Mod+P' });
   });
   it('播放页 HD 分栏布局及右侧栏宽度 / 默认标签默认关闭并校验合法枚举', async () => {
     expect(DEFAULTS).toMatchObject({ watchHdLayout: false, watchHdWidth: 400, watchHdTab: 'comments' });

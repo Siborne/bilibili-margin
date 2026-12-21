@@ -7,6 +7,7 @@ import type { BgMode, ClassicSource, HomeBit, HomeSection, Settings, ShaderId, T
 import { BG_IMAGE_KEY, clampPaletteSpeed, cleanFont, DEFAULTS, HOME_SECTION_NAMES, REDESIGN_PAGES, REDESIGN_LABELS, normalizeHomeOrder, replaceSettings, resetSettings, sanitizeSettings, saveSettings, setSettingsMembership } from '../../shared/settings';
 import { BG_WALLPAPER_SUMMARY_KEY, clampWallpaperBlur, clampWallpaperRate, WALLPAPER_RATES, type WallpaperFit, type WallpaperRotate, type WallpaperSummary } from '../../shared/wallpaper';
 import { sanitizeActivity } from '../../shared/activity';
+import { formatShortcut } from '../../shared/shortcuts';
 import { exportActivity, importActivity } from '../footprint/store';
 import { compressImage } from '../bg/background';
 import { SHADER_IDS, SHADER_NAMES } from '../bg/shaders';
@@ -23,6 +24,7 @@ import { releaseHistory } from './release-history';
 import { createCityPicker } from './city-picker';
 import { forgetSearch } from '../api/search-history';
 import { RELEASE_LATEST, RELEASE_MIRROR, newerRelease, releaseCheckMessage, requestReleaseCheck } from '../../shared/releases';
+import { createShortcutSettings } from './shortcut-settings';
 
 export interface SettingsPanel { sheet: SettingsPage; sync(s: Settings): void }
 
@@ -232,7 +234,7 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
   const feedLayout = segmented<Settings['feedLayout']>([['classic', '经典'], ['sidebar', '左侧关注']], s0.feedLayout, v => save({ feedLayout: v }));
   const dfsS = segmented<string>([['14', '14'], ['16', '16'], ['18', '18'], ['20', '20']], String(s0.dynamicSize), (v) => save({ dynamicSize: Number(v) as 14 | 16 | 18 | 20 }));
   const feedAutoT = toggle(s0.feedAutoRefresh, '动态自动刷新', (v) => save({ feedAutoRefresh: v }));
-  const cmdKT = toggle(s0.cmdK, 'Ctrl+K 打开命令面板', (v) => save({ cmdK: v }));
+  const cmdKT = toggle(s0.cmdK, `${formatShortcut(s0.shortcuts.commandPalette)} 打开命令面板`, (v) => save({ cmdK: v }));
   const searchCmdBtnT = toggle(!s0.headHide.includes(SEARCH_COMMAND_ENTRY), '显示搜索页命令按钮', (v) =>
     setSettingsMembership({ key: 'headHide', item: SEARCH_COMMAND_ENTRY, included: !v }).then(paintHead));
   // 视频 CDN 节点（v0.47.2）：列表 + 延迟测速；确认设置后新请求生效
@@ -719,6 +721,29 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
   /** 更新提醒的检查周期（小时）：0 = 不检查，默认关闭 */
   const intervalOptions: [string, string][] = [['0', '关闭'], ['1', '1 小时'], ['6', '6 小时'], ['12', '12 小时'], ['24', '每天'], ['72', '3 天'], ['168', '每周']];
   const updateInterval = segmented<string>(intervalOptions, String(s0.updateInterval), (v) => save({ updateInterval: Number(v) }));
+  const shortcutSettings = createShortcutSettings(get, save, say);
+  const initialCommandKey = formatShortcut(s0.shortcuts.commandPalette);
+  const cmdKRow = row(`${initialCommandKey} 打开命令面板`, '关闭后仍可按 / 打开', cmdKT);
+  const searchCmdRow = row('搜索页「命令」按钮', `在搜索页顶栏显示「命令 ${initialCommandKey}」按钮；隐藏后仍可用快捷键打开，也可右键该按钮快速隐藏`, searchCmdBtnT);
+  const hdrRow = row('SDR 转 HDR 增强', `通过 WebGPU Extended HDR 将 SDR 视频高光拓展至 HDR 屏幕（默认关闭，可在播放器栏按钮或按 ${formatShortcut(s0.shortcuts.hdrToggle)} 一键切换）`, hdrEnhanceT);
+  const speedRow = row('播放器倍速菜单', `用自定义倍速菜单替换 B 站原生倍速按钮，并启用 ${formatShortcut(s0.shortcuts.speedDown)} 减速、${formatShortcut(s0.shortcuts.speedUp)} 加速、${formatShortcut(s0.shortcuts.speedToggle)} 在 1× 与上次倍速间切换`, spdK);
+  const setRowCopy = (target: HTMLElement, label: string | null, hint: string): void => {
+    const labelEl = target.querySelector<HTMLElement>('.row-label > span');
+    const hintEl = target.querySelector<HTMLElement>('.row-label > small');
+    if (label !== null && labelEl) labelEl.textContent = label;
+    if (hintEl) hintEl.textContent = hint;
+  };
+  const paintShortcutHints = (s: Settings): void => {
+    const commandKey = formatShortcut(s.shortcuts.commandPalette);
+    const commandLabel = `${commandKey} 打开命令面板`;
+    cmdKT.setAttribute('aria-label', commandLabel);
+    setRowCopy(cmdKRow, commandLabel, '关闭后仍可按 / 打开');
+    setRowCopy(searchCmdRow, null, `在搜索页顶栏显示「命令 ${commandKey}」按钮；隐藏后仍可用快捷键打开，也可右键该按钮快速隐藏`);
+    setRowCopy(hdrRow, null, `通过 WebGPU Extended HDR 将 SDR 视频高光拓展至 HDR 屏幕（默认关闭，可在播放器栏按钮或按 ${formatShortcut(s.shortcuts.hdrToggle)} 一键切换）`);
+    setRowCopy(speedRow, null, `用自定义倍速菜单替换 B 站原生倍速按钮，并启用 ${formatShortcut(s.shortcuts.speedDown)} 减速、${formatShortcut(s.shortcuts.speedUp)} 加速、${formatShortcut(s.shortcuts.speedToggle)} 在 1× 与上次倍速间切换`);
+    shortcutSettings.sync(s);
+  };
+  paintShortcutHints(s0);
   sheet.section('overview', '总览', '常用的开关都在这里；可按类别切换查看全部设置。',
     row('启用 MARGIN', '关闭后本页立即恢复 B 站原版；也可以在扩展弹窗里重新打开', enabledT),
     row('其他页面重设计', '首页以外的总开关。搜索、空间、消息、历史、专栏等页面由此控制', watch),
@@ -806,14 +831,16 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
     block('搜索栏样式', '旧版保留原顶栏搜索框，新版原位展开搜索面板并轮播热搜', searchStyle),
     palSpeedRow,
     row('隐藏热搜', '关闭搜索框热搜轮播、搜索面板热搜词与动态页右侧热搜榜', hideHotT),
-    row('Ctrl+K 打开命令面板', '关闭后仍可按 / 打开', cmdKT),
-    row('搜索页「命令」按钮', '在搜索页顶栏显示「命令 Ctrl K」按钮；隐藏后仍可用快捷键打开，也可右键该按钮快速隐藏', searchCmdBtnT),
+    cmdKRow,
+    searchCmdRow,
     row('悬停指示', '指示条跟随鼠标移到的顶栏图标；关闭后跟随点击', hoverT),
     row('顶栏显示文字', '在快捷入口图标旁显示名称，默认关闭', labelsT),
     row('顶栏固定在页面顶部', '开启后顶栏停留在页面最上方随页面滚走，不再跟随滚动悬浮遮挡内容', headerStaticT),
     drawer('顶栏入口', s => { const n = s.headHide.length + Number(!s.courseEnabled); return n ? `已隐藏 ${n} 个` : '全部显示'; },
       h('p', { class: 'sd-note' }, '「课程」默认关闭，开启后显示顶栏书本入口，并应用课程列表与播放页样式。「足迹」位于首页顶栏。「原版」位于播放、搜索及其他换肤页顶栏。可用箭头调整入口顺序'),
       headList, h('div', { class: 'hl-foot' }, headReset)));
+
+  sheet.section('shortcuts', '快捷键', '快捷键总览：点击键位后按下新的组合键，Esc 取消，Backspace 恢复默认；修改后设置提示与播放器内提示会同步更新。', shortcutSettings.el);
 
   sheet.section('playback', '播放页', '播放器、评论和弹幕。',
     playbackNote,
@@ -827,7 +854,7 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
     row('隐藏片尾推荐', '隐藏播放结束时的推荐卡片，保留原有连播设置', endRecsT),
     row('播放器圆角', '关闭后保留完整矩形画面，其他卡片圆角不变', cornersT),
     row('RTX 视频增强兼容', '关闭播放器圆角裁剪与视频区遮罩，保证直通硬件叠加层以稳定触发 NVIDIA RTX 超分 / RTX HDR', rtxCompatT),
-    row('SDR 转 HDR 增强', '通过 WebGPU Extended HDR 将 SDR 视频高光拓展至 HDR 屏幕（默认关闭，可在播放器栏按钮或按 Alt+H 一键切换）', hdrEnhanceT),
+    hdrRow,
     row('HDR 增强强度', '调整 SDR 转 HDR 的高光拓展幅度', hdrStrengthS),
     row('评论背景不透明度', '只调整播放页评论底色。0% 全透明，滑到最左端跟随主题', opacityS),
     row('评论字号', '视频、动态评论与输入文字大小（px）', cfsS),
@@ -835,7 +862,7 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
     row('连播方式扩展', '开启后可分别控制合集、分P、番剧与推荐的连播，需把官方「播放方式」设为自动切集', autoExtT),
     row('自动网页全屏', '有播放器的页面打开后自动铺满浏览器窗口，按 Esc 退出', autoW),
     row('网页全屏时可滚动', '网页全屏下往下滚就能看评论，播放器跟着滚走', webS),
-    row('播放器倍速菜单', '用自定义倍速菜单替换 B 站原生倍速按钮，并启用 X 减速、C 加速、Z 在 1× 与上次倍速间切换', spdK),
+    speedRow,
     row('记住上次倍速', '默认关闭。开启后在本机记住最近一次通过倍速菜单或快捷键设置的倍速，刷新或切换视频时自动沿用；关闭不影响当前播放', rememberSpeedT),
     row('楼中楼对话树', '展开的楼中楼按「谁回复谁」缩进排列，用细线连起来，最多缩进三层', treeT),
     row('弹幕空降', h('span', {}, '默认关闭；点击带下划线的弹幕时间跳转，可撤销。只在本机解析。'), airT),
@@ -1050,6 +1077,7 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
       feedAutoT.setAttribute('aria-checked', String(s.feedAutoRefresh));
       cmdKT.setAttribute('aria-checked', String(s.cmdK));
       searchCmdBtnT.setAttribute('aria-checked', String(!s.headHide.includes(SEARCH_COMMAND_ENTRY)));
+      paintShortcutHints(s);
       paintCdn(s);
       paintHead(s);
       if (!fontIn.matches(':focus')) fontIn.value = s.bodyFont;

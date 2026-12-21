@@ -3,6 +3,7 @@
  */
 import { BATCH_DEFAULT, clampBatchSize } from './batch';
 import { isGlassPreset, type GlassPreset } from './glass';
+import { DEFAULT_SHORTCUTS, normalizeShortcuts, type ShortcutMap } from './shortcuts';
 import { clampWallpaperBlur, clampWallpaperRate, isWallpaperFit, isWallpaperRotate, type WallpaperFit, type WallpaperRotate } from './wallpaper';
 
 export type Theme = 'auto' | 'light' | 'dark';
@@ -121,6 +122,8 @@ export interface Settings {
   speedKeys: boolean;
   /** 在本机记住最近一次通过倍速菜单或快捷键设置的倍速（默认关闭） */
   rememberSpeed: boolean;
+  /** 可自定义的全局 / 播放页快捷键 */
+  shortcuts: ShortcutMap;
   /** v0.49：楼中楼按回复关系缩进成对话树（参考 BewlyCat，B 站评论建议） */
   replyTree: boolean;
   /** 首页每行几个视频：0 = 按窗口宽度自动，4 / 5 = 固定 */
@@ -263,6 +266,7 @@ export const DEFAULTS: Settings = {
   headerStatic: false,
   speedKeys: true,
   rememberSpeed: false,
+  shortcuts: { ...DEFAULT_SHORTCUTS },
   replyTree: true,
   cols: 0,
   homeDefaultTab: 'rcmd',
@@ -369,6 +373,7 @@ function merge(raw: (Partial<Settings> & { autoUpdate?: unknown; palette?: unkno
     homeHide: Array.isArray(r.homeHide) ? HOME_BITS.filter((b) => r.homeHide!.includes(b)) : [],
     titleFont: r.titleFont === 'sans' ? 'sans' : 'serif',
     rememberSpeed: r.rememberSpeed === true,
+    shortcuts: normalizeShortcuts(r.shortcuts),
     theme: r.theme === 'light' || r.theme === 'dark' ? r.theme : 'auto',
     accent: r.accent === 'blue' || r.accent === 'pink' || r.accent === 'wallpaper' ? r.accent : 'classic',
     glass: r.glass === 'liquid' || r.glass === 'flat' ? r.glass : 'soft',
@@ -547,6 +552,7 @@ export function sanitizeSettings(raw: unknown): Settings | null {
   if (Array.isArray(r.headOrder)) out.headOrder = strList(r.headOrder);
   if (typeof r.headLabels === 'boolean') out.headLabels = r.headLabels;
   if (typeof r.courseEnabled === 'boolean') out.courseEnabled = r.courseEnabled;
+  out.shortcuts = normalizeShortcuts(r.shortcuts);
   if (r.videoProgressMode === 'floating' || r.videoProgressMode === 'docked') out.videoProgressMode = r.videoProgressMode;
   if (r.feedLayout === 'classic' || r.feedLayout === 'sidebar') out.feedLayout = r.feedLayout;
   if (r.dynamicSize === 14 || r.dynamicSize === 16 || r.dynamicSize === 18 || r.dynamicSize === 20) out.dynamicSize = r.dynamicSize;

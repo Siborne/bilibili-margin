@@ -4,6 +4,7 @@
  * button always shows the live rate. Native speed selections still take precedence.
  */
 import { h } from '../dom';
+import { DEFAULT_SHORTCUTS, formatShortcut, type ShortcutMap } from '../../shared/shortcuts';
 
 const SPEED_MIN = 0.1;
 const SPEED_MAX = 16;
@@ -45,6 +46,8 @@ export class VideoSpeedController {
   private readonly options = new Map<number, HTMLButtonElement>();
   private readonly valueEl: HTMLElement;
   private readonly customInput: HTMLInputElement;
+  private readonly foot: HTMLElement;
+  private shortcuts: ShortcutMap;
 
   private video: HTMLVideoElement | null = null;
   private player: HTMLElement | null = null;
@@ -61,7 +64,8 @@ export class VideoSpeedController {
   private mediaEvents: AbortController | null = null;
   private readonly lifetime = new AbortController();
 
-  constructor(private readonly tip: (text: string) => void, private remember = false) {
+  constructor(private readonly tip: (text: string) => void, private remember = false, shortcuts: ShortcutMap = DEFAULT_SHORTCUTS) {
+    this.shortcuts = shortcuts;
     const { signal } = this.lifetime;
     this.valueEl = h('span', { class: 'm-speed-value' }, '1×');
     this.button = h('button', {
@@ -148,6 +152,7 @@ export class VideoSpeedController {
       },
     }, '+');
 
+    this.foot = h('p', { class: 'm-speed-foot' });
     this.menu = h('div', {
       class: 'm-speed-menu',
       role: 'menu',
@@ -171,7 +176,8 @@ export class VideoSpeedController {
         this.customInput,
         h('span', {}, '×')),
       increase),
-    h('p', { class: 'm-speed-foot' }, 'X 减速 · C 加速 · Z 在 1× 与上次倍速间切换'));
+    this.foot);
+    this.paintShortcuts();
     this.menu.addEventListener('click', (event) => event.stopPropagation());
     this.menu.addEventListener('pointerenter', () => this.holdHoverOpen());
     this.menu.addEventListener('pointerleave', (event) => {
@@ -224,8 +230,17 @@ export class VideoSpeedController {
     }
   }
 
+  setShortcuts(shortcuts: ShortcutMap): void {
+    this.shortcuts = shortcuts;
+    this.paintShortcuts();
+  }
+
   rememberRate(rate: number): void {
     if (this.remember) writeStoredSpeed(rate);
+  }
+
+  private paintShortcuts(): void {
+    this.foot.textContent = `${formatShortcut(this.shortcuts.speedDown)} 减速 · ${formatShortcut(this.shortcuts.speedUp)} 加速 · ${formatShortcut(this.shortcuts.speedToggle)} 在 1× 与上次倍速间切换`;
   }
 
   private dispose(): void {

@@ -14,6 +14,7 @@ Entries are grouped according to [Keep a Changelog](https://keepachangelog.com/e
 - Open followed anime and shows directly from the Favorites menu. (#342)
 - An optional progress card shows your playback position in a video or collection. Drag, minimize or dock it in the right column. It starts off and does not track time spent studying. (#345, #346)
 - Playback options include ambient light, hiding end-screen recommendations and comment background opacity. Select a search suggestion with the arrow keys and press Tab to continue editing. (#341)
+- Settings now include a shortcut overview: customize the command palette, playback speed, HDR toggle and listening-list shortcuts; hints in settings, the command palette and the player update together.
 - The player control bar now replaces Bilibili's native speed control with an optional speed menu (on by default): hover to open, move away to close, pick 0.5×–4×, nudge by 0.1× or enter a custom rate from 0.1×–16×. The menu also enables the X / C / Z shortcuts, with one master switch and an optional "Remember last speed" setting (off by default) under Settings → Playback.
 
 ### Changed

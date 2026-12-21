@@ -24,6 +24,7 @@ import { acceptTextDrop } from './text-drop';
 import { hotSearch } from '../api/search';
 import { onUiMotionChange, uiReducedMotion } from '../motion';
 import { commandKeys } from './command-shortcut';
+import { ariaShortcut, DEFAULT_SHORTCUTS, isShortcutRecording } from '../../shared/shortcuts';
 
 /** 顶栏左上角的小电视：开场动画结束时图标就飞落到这里 */
 function tv(): HTMLElement { const s = h('span', { class: 'tv', 'aria-hidden': 'true' }); setMarkup(s, BILI_TIGHT); liveTv(s); return s; }
@@ -139,7 +140,7 @@ function searchField(onSearch?: OpenSearch): HTMLFormElement {
 
   search.dataset.tip = '搜索';
   if (!onSearch) addEventListener('keydown', (e) => {
-    if (e.defaultPrevented || e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (isShortcutRecording() || e.defaultPrevented || e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey) return;
     const typing = e.composedPath().some((n) => n instanceof HTMLInputElement || n instanceof HTMLTextAreaElement || (n instanceof HTMLElement && n.isContentEditable));
     if (!typing) { e.preventDefault(); input.focus(); }
   });
@@ -166,11 +167,11 @@ export function createHeader(o: { tabs: TabItem[]; onTheme: (theme: BinaryTheme)
   const upload = h('a', { class: 'upload', title: '投稿', 'aria-label': '投稿', href: 'https://member.bilibili.com/platform/upload/video/frame', target: '_blank', rel: 'noopener' }, icon(ICONS.upload), h('span', {}, '投稿'));
   const command = o.commandOnly && o.onSearch ? commandButton(o.onSearch) : null;
   const search = command ?? searchField(o.onSearch);
-  const syncShortcut = (enabled: boolean) => {
-    search.dataset.kbd = commandKeys(enabled && !!o.onSearch).join(' ');
+  const syncShortcut = (enabled: boolean, binding = DEFAULT_SHORTCUTS.commandPalette) => {
+    search.dataset.kbd = commandKeys(enabled && !!o.onSearch, undefined, binding).join(' ');
     if (command) {
       command.querySelector('kbd')!.textContent = search.dataset.kbd;
-      command.setAttribute('aria-keyshortcuts', enabled ? 'Control+K Meta+K /' : '/');
+      command.setAttribute('aria-keyshortcuts', enabled ? `${ariaShortcut(binding)} /` : '/');
     }
   };
   syncShortcut(true);
@@ -213,10 +214,10 @@ export function createHeader(o: { tabs: TabItem[]; onTheme: (theme: BinaryTheme)
     tabsNav.thumb.style.order = '-1';
     if (tabsNav.thumb.hasAttribute('data-on')) tabsNav.place();
   };
-  loadSettings().then(st => { applyPrefs(st); syncShortcut(st.cmdK); tabsNav.setHover(st.headHover); }).catch(() => {});
+  loadSettings().then(st => { applyPrefs(st); syncShortcut(st.cmdK, st.shortcuts.commandPalette); tabsNav.setHover(st.headHover); }).catch(() => {});
   onSettingsChange((n, p) => {
     if (n.headHover !== p.headHover) tabsNav.setHover(n.headHover);
-    if (n.cmdK !== p.cmdK) syncShortcut(n.cmdK);
+    if (n.cmdK !== p.cmdK || n.shortcuts.commandPalette !== p.shortcuts.commandPalette) syncShortcut(n.cmdK, n.shortcuts.commandPalette);
     if (n.courseEnabled !== p.courseEnabled || n.headLabels !== p.headLabels || n.headHide.join() !== p.headHide.join() || n.headOrder.join() !== p.headOrder.join()) applyPrefs(n);
   });
   // 屏蔽词/隐藏广告变化后，悬停列表的 60 秒缓存要失效

@@ -65,6 +65,26 @@
 .stg-main [data-off][data-modified] > :not(.row-label), .stg-main [data-off][data-modified] > .row-label > :not(.stg-row-state) { opacity: .45; }
 .ghost.small.danger { color: #c94f4f; }
 .ghost.small.danger:hover { background: color-mix(in srgb, #c94f4f 12%, transparent); }
+.shortcut-list .row { align-items: center; }
+.shortcut-key {
+  display: inline-flex; align-items: center; gap: 4px; flex: none;
+  min-height: 34px; padding: 5px 9px; border: 1px solid var(--line); border-radius: 9px;
+  background: var(--chip); color: var(--ink);
+  transition: border-color .15s var(--ease-out), background-color .15s var(--ease-out), color .15s var(--ease-out);
+}
+.shortcut-key:hover { border-color: color-mix(in srgb, var(--accent) 55%, transparent); background: color-mix(in srgb, var(--accent) 8%, var(--chip)); }
+.shortcut-key kbd {
+  min-width: 22px; padding: 3px 6px; border: 1px solid var(--line); border-radius: 6px;
+  background: var(--surface); color: var(--ink); text-align: center;
+  font: 600 11px/1.2 var(--mono); box-shadow: var(--sh-xs);
+}
+.shortcut-key .shortcut-plus { color: var(--muted); font: 500 11px/1 var(--mono); }
+.shortcut-key[data-recording="true"] {
+  border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--accent-text); font: 500 12px/1.2 var(--sans);
+}
+.shortcut-key[data-disabled="true"] { opacity: .55; }
+.shortcut-actions { display: flex; justify-content: flex-end; margin-top: 14px; }
 
 @media (max-width: 760px) {
   .sheet.stg { width: calc(100vw - 24px); height: min(680px, calc(100dvh - 32px)); border-radius: 18px; }
