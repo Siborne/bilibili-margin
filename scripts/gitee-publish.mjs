@@ -361,6 +361,7 @@ export async function publishGiteeRelease({
     createdNew = true;
   }
 
+  const uploadedFiles = [];
   if (preparedFiles.length > 0) {
     const attachUrl = `${apiBase}/releases/${encodeURIComponent(releaseId)}/attach_files`;
     const listRes = await giteeRequest(attachUrl, { method: 'GET' }, 'attachment listing');
@@ -370,6 +371,16 @@ export async function publishGiteeRelease({
 
     for (const { fileName, buffer } of preparedFiles) {
       const duplicates = existingAssets.filter((asset) => asset?.name === fileName && asset?.id != null);
+      // 补传时从公开地址核对同名同大小的文件。下载可能跳转到 CDN，不能携带 API 令牌。
+      if (duplicates.length === 1 && duplicates[0].size === buffer.length) {
+        const url = `https://gitee.com/${owner}/${repo}/releases/download/${encodeURIComponent(releaseTag)}/${encodeURIComponent(fileName)}`;
+        const remote = await fetchImpl(url, { signal: AbortSignal.timeout(900_000) });
+        if (remote.status !== 200 || !buffer.equals(Buffer.from(await remote.arrayBuffer()))) {
+          throw new Error(`Could not verify existing Gitee attachment (${fileName}), leaving it untouched.`);
+        }
+        logger.log(`Verified existing Gitee attachment (${fileName}), skipping upload.`);
+        continue;
+      }
       for (const asset of duplicates) {
         const deleteUrl = `${attachUrl}/${encodeURIComponent(asset.id)}`;
         const deleteRes = await giteeRequest(
@@ -391,12 +402,13 @@ export async function publishGiteeRelease({
         `attachment upload (${fileName})`,
       );
       if (!uploadRes.ok) await throwHttpError(`attachment upload (${fileName})`, uploadRes);
+      uploadedFiles.push(fileName);
       logger.log(`Uploaded ${buffer.length} bytes to Gitee (${fileName})`);
     }
   }
 
   logger.log(
-    `Gitee release ${releaseTag} (${createdNew ? 'created' : 'updated'} id=${releaseId}) synced to ${owner}/${repo}; uploaded ${preparedFiles.length} attachment(s).`,
+    `Gitee release ${releaseTag} (${createdNew ? 'created' : 'updated'} id=${releaseId}) synced to ${owner}/${repo}; uploaded ${uploadedFiles.length} attachment(s).`,
   );
 
   return {
@@ -406,7 +418,7 @@ export async function publishGiteeRelease({
     tag: releaseTag,
     releaseId,
     created: createdNew,
-    uploadedFiles: preparedFiles.map((file) => file.fileName),
+    uploadedFiles,
   };
 }
 

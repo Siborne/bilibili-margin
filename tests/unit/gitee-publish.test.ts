@@ -301,6 +301,39 @@ describe('gitee-publish', () => {
       }
     });
 
+    it.each([
+      ['same', 200, true],
+      ['diff', 200, false],
+      ['same', 403, false],
+    ])('checks existing ZIP bytes without credentials before backfilling (%s, %i)', async (body, status, matches) => {
+      const chrome = join(tempDir, 'margin.zip');
+      const firefox = join(tempDir, 'margin-firefox.zip');
+      await writeFile(chrome, 'same');
+      await writeFile(firefox, 'missing');
+      const fetchMock = vi.fn()
+        .mockResolvedValueOnce(jsonResponse({ id: 42, name: 'test', body: 'test' }))
+        .mockResolvedValueOnce(jsonResponse([{ id: 10, name: 'margin.zip', size: 4 }]))
+        .mockResolvedValueOnce(new Response(body, { status }))
+        .mockResolvedValueOnce(jsonResponse({ id: 11 }, 201));
+      const result = publishGiteeRelease({
+        env: { GITEE_TOKEN: makeSecretToken(), GITEE_REPO: 'owner/repo' },
+        tag: 'test', name: 'test', notes: 'test', files: [chrome, firefox],
+        fetchImpl: fetchMock, logger: { log: vi.fn() },
+      });
+      if (matches) {
+        await expect(result).resolves.toMatchObject({ uploadedFiles: ['margin-firefox.zip'] });
+        const upload = fetchMock.mock.calls[3][1];
+        expect(upload.method).toBe('POST');
+        expect(upload.body.get('file').name).toBe('margin-firefox.zip');
+      } else {
+        await expect(result).rejects.toThrow(/verify.*margin\.zip/);
+      }
+      const [url, init] = fetchMock.mock.calls[2];
+      expect(url).toBe('https://gitee.com/owner/repo/releases/download/test/margin.zip');
+      expect(init.headers).toBeUndefined();
+      expect(fetchMock).toHaveBeenCalledTimes(matches ? 4 : 3);
+    });
+
     it('reuses an existing Release, patches changed notes, and replaces duplicate attachments only', async () => {
       const token = makeSecretToken();
       const chromeZip = join(tempDir, 'margin.zip');
