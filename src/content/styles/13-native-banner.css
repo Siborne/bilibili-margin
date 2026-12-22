@@ -1,0 +1,89 @@
+/* 首页可选的 B 站原版 Banner 与季节 Logo（GitHub #357） */
+.native-banner-host { position: relative; z-index: 1; margin-top: -72px; }
+.native-banner-host[hidden] { display: none; }
+.native-banner {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  width: 100%;
+  height: clamp(120px, 10.7vw, 180px);
+  background: #e3e5e7;
+}
+.native-banner-media { position: absolute; inset: 0; display: block; width: 100%; height: 100%; margin: 0; }
+.native-banner-media img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center;
+  transition: transform .5s var(--ease-out);
+}
+.native-banner:hover .native-banner-media img { transform: scale(1.012); }
+.native-banner-inner {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: flex-end;
+  gap: clamp(16px, 2.4vw, 36px);
+  width: 100%;
+  height: 100%;
+  padding: 16px clamp(16px, 4.5vw, 64px) clamp(10px, 1.2vw, 16px);
+  pointer-events: none;
+}
+.native-banner-logo { display: inline-flex; align-items: center; flex: none; pointer-events: auto; }
+.native-banner-logo img {
+  display: block;
+  width: auto;
+  height: clamp(46px, 5.4vw, 78px);
+  max-width: 180px;
+  object-fit: contain;
+}
+.native-banner-title {
+  display: inline-flex;
+  align-items: center;
+  max-width: min(360px, 60vw);
+  overflow: hidden;
+  padding: 6px 12px;
+  border-radius: 8px;
+  background: rgb(47 50 56 / .9);
+  color: #fff;
+  font: 500 14px/1.4 var(--sans);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  pointer-events: auto;
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+}
+.native-banner-link { position: absolute; inset: 0; z-index: 1; }
+.native-banner-link:focus-visible { border-radius: 0; outline-offset: -3px; }
+@media (max-width: 720px) {
+  .native-banner { height: 120px; }
+  .native-banner-inner { gap: 12px; padding-bottom: 10px; }
+  .native-banner-logo img { height: 44px; }
+  .native-banner-title { padding: 5px 9px; font-size: 12px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .native-banner-media img { transition: none; }
+}
+.app.margin-reduce .native-banner-media img { transition: none; }
+
+/* 顶栏叠在 Banner 上方：空白区域点击穿透到 Banner，原生 Logo 可见时暂时收起小电视 */
+.app.has-native-banner.banner-over .top { pointer-events: none; }
+.app.has-native-banner.banner-over .top .acts > * { pointer-events: auto; }
+.app.has-native-banner.banner-over .top .brand { visibility: hidden; }
+
+.brand.has-season-logo {
+  align-items: center;
+  gap: 0;
+  padding: 5px 10px;
+  border-radius: 12px;
+  background: #17181a;
+}
+.brand.has-season-logo .tv { display: none; }
+.brand.has-season-logo .brand-season-logo {
+  display: block;
+  width: auto;
+  height: 24px;
+  max-width: 120px;
+  object-fit: contain;
+}

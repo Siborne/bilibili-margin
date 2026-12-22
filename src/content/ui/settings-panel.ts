@@ -93,6 +93,8 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
   });
   const foot = toggle(s0.footprint, '足迹热力图', (v) => save({ footprint: v }));
   const wxT = toggle(s0.weather, '天气', (v) => save({ weather: v }));
+  const homeBannerT = toggle(s0.homeBanner, 'B 站首页 Banner', (v) => save({ homeBanner: v }));
+  const homeSeasonLogoT = toggle(s0.homeSeasonLogo, 'B 站季节 Logo', (v) => save({ homeSeasonLogo: v }));
   // v0.43 首页组件开关：存的是「隐藏了哪些」，界面上是「显示哪些」
   const hideSet = (item: HomeBit, show: boolean) => setSettingsMembership({ key: 'homeHide', item, included: !show });
   const partT = (k: HomeBit, label: string) => toggle(!s0.homeHide.includes(k), label, (v) => hideSet(k, v));
@@ -785,6 +787,8 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
     row('搜索框', '关掉后用顶栏的小搜索框', searchT),
     row('日期栏', '推荐上方的日期和「For You」', dateT),
     row('换一批按钮', null, refreshT),
+    row('B 站首页 Banner', '在首页顶部保留 B 站原版 Banner 图与活动入口，映间顶栏叠在 Banner 上，默认关闭', homeBannerT),
+    row('B 站季节 Logo', '保留 B 站季节 Logo；开启 Banner 时显示在 Banner 左下角，未开启时显示在映间顶栏，默认关闭', homeSeasonLogoT),
     row('足迹热力图', '关掉只是不显示，足迹照样在本机记录', foot),
     row('天气', '显示首页天气卡片；关闭后隐藏卡片且不再请求天气和城市定位', wxT),
     drawer('天气城市与卡片信息', () => { const l = savedLoc(); return l?.manual ? l.name : '自动定位'; },
@@ -910,6 +914,7 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
     [poolBox, { bg: 'pool' }], [intensity, { bg: 'intensity' }],
     [wpBlur, { bg: 'blur' }], [wpFit, { bg: 'fit' }], [wpRate, { bg: 'rate' }], [wpRotate, { bg: 'rotate' }],
     [searchT, { homeHide: ['search'] }], [dateT, { homeHide: ['date'] }], [refreshT, { homeHide: ['refresh'] }],
+    [homeBannerT, 'homeBanner'], [homeSeasonLogoT, 'homeSeasonLogo'],
     [foot, 'footprint'], [wxT, 'weather'], [cardBits, { homeHide: CARD_BITS.map(([bit]) => bit) }],
     [cols, 'cols'], [homeDefaultTab, 'homeDefaultTab'], [classicSources, 'classicSources'], [homeWidth, 'homeWidth'],
     [homeTextSize, 'homeTextSize'], [livePreviewT, 'liveHoverPreview'],
@@ -992,6 +997,8 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
       searchT.setAttribute('aria-checked', String(!s.homeHide.includes('search')));
       dateT.setAttribute('aria-checked', String(!s.homeHide.includes('date')));
       refreshT.setAttribute('aria-checked', String(!s.homeHide.includes('refresh')));
+      homeBannerT.setAttribute('aria-checked', String(s.homeBanner));
+      homeSeasonLogoT.setAttribute('aria-checked', String(s.homeSeasonLogo));
       tabRefreshT.setAttribute('aria-checked', String(s.tabRefresh));
       batchNavT.setAttribute('aria-checked', String(s.batchNav));
       batchRefreshT.setAttribute('aria-checked', String(s.batchRefresh));

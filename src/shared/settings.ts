@@ -205,6 +205,10 @@ export interface Settings {
   dynamicVideoOnly: boolean;
   /** 首页板块顺序（v0.47） */
   homeOrder: HomeSection[];
+  /** 首页保留 B 站原版 Banner 和活动入口（GitHub #357） */
+  homeBanner: boolean;
+  /** 首页保留 B 站季节 Logo（GitHub #357）；仅开此项时显示在映间顶栏 */
+  homeSeasonLogo: boolean;
   /** App 推荐流（v0.48 实验，默认关）：首页「推荐」改走手机 App 的推荐接口，扫码授权后与手机同一套个性化推荐 */
   appFeed: boolean;
   /** X 式重排（v0.48 实验，默认关）：按本机算的偏好给推荐重新排序，混入关注新稿，看过的不再出现 */
@@ -309,6 +313,8 @@ export const DEFAULTS: Settings = {
   msgRemind: true,
   dynamicVideoOnly: false,
   homeOrder: [...HOME_SECTIONS],
+  homeBanner: false,
+  homeSeasonLogo: false,
   appFeed: false,
   rerank: false,
   radius: 100,
@@ -425,6 +431,8 @@ function merge(raw: (Partial<Settings> & { autoUpdate?: unknown; palette?: unkno
     msgRemind: r.msgRemind !== false,
     dynamicVideoOnly: r.dynamicVideoOnly === true,
     homeOrder: normalizeHomeOrder(r.homeOrder),
+    homeBanner: r.homeBanner === true,
+    homeSeasonLogo: r.homeSeasonLogo === true,
     appFeed: r.appFeed === true,
     rerank: r.rerank === true,
     radius: r.radius === 0 || r.radius === 50 || r.radius === 150 ? r.radius : 100,
@@ -574,6 +582,8 @@ export function sanitizeSettings(raw: unknown): Settings | null {
   if (typeof r.batchSize === 'number') out.batchSize = clampBatchSize(r.batchSize);
   if (Array.isArray(r.homeHide)) out.homeHide = HOME_BITS.filter((b) => (r.homeHide as unknown[]).includes(b));
   if (Array.isArray(r.homeOrder)) out.homeOrder = normalizeHomeOrder(r.homeOrder);
+  if (typeof r.homeBanner === 'boolean') out.homeBanner = r.homeBanner;
+  if (typeof r.homeSeasonLogo === 'boolean') out.homeSeasonLogo = r.homeSeasonLogo;
   if (r.theme === 'auto' || r.theme === 'light' || r.theme === 'dark') out.theme = r.theme;
   const strs = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && x.length <= 200).slice(0, 500) : undefined);
   const num = (v: unknown, max: number) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= max ? v : undefined);

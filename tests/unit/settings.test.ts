@@ -454,6 +454,24 @@ describe('normalizeHomeOrder（首页板块排序）', () => {
   });
 });
 
+describe('首页 B 站原版元素开关（#357）', () => {
+  beforeEach(() => { store.clear(); setChromeMock(); });
+
+  it('Banner 与季节 Logo 默认关闭，可独立开启和关闭', async () => {
+    expect(DEFAULTS.homeBanner).toBe(false);
+    expect(DEFAULTS.homeSeasonLogo).toBe(false);
+    await saveSettings({ homeBanner: true });
+    expect(await loadSettings()).toMatchObject({ homeBanner: true, homeSeasonLogo: false });
+    await saveSettings({ homeBanner: false, homeSeasonLogo: true });
+    expect(await loadSettings()).toMatchObject({ homeBanner: false, homeSeasonLogo: true });
+  });
+
+  it('导入时只接受布尔值，非法值回落为关闭', () => {
+    expect(sanitizeSettings({ homeBanner: 'yes', homeSeasonLogo: 1 })).toMatchObject({ homeBanner: false, homeSeasonLogo: false });
+    expect(sanitizeSettings({ homeBanner: true, homeSeasonLogo: true })).toMatchObject({ homeBanner: true, homeSeasonLogo: true });
+  });
+});
+
 describe('cleanFont / cleanHost（拼进 CSS 和视频流的两个白名单）', () => {
   it('cleanFont：剥掉引号分号等危险字符，压缩空白，截断 64', () => {
     expect(cleanFont('Font";color:red')).toBe('Fontcolorred');

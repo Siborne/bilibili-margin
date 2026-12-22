@@ -110,6 +110,7 @@ jobs:
         run: |
           node tests/feed-preferences.mjs
           node tests/feed-follow-select.mjs
+          node tests/home-banner.mjs
       - name: Recommendation batch navigation
         run: node tests/feed-batches.mjs
         env:

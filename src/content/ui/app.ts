@@ -22,6 +22,7 @@ import { createFavorites } from './favorites';
 import { COURSE_ENTRY, createHeader, SITE_LINKS, type Header } from './header';
 import { shouldPlayIntro, setIntroActive } from '../intro-gate';
 import { createHeroSearch } from './hero-search';
+import { createNativeBanner, loadHomeBanner, syncSeasonBrand, type HomeBannerData } from './home-banner';
 import { createFootprintCard } from './footprint';
 import { createWeather } from './weather';
 import type { BinaryTheme, SunMoon } from './sun-moon';
@@ -150,6 +151,7 @@ export class MarginApp {
     if (prev.homeTextSize !== s.homeTextSize) this.grid.style.setProperty('--home-title', `${s.homeTextSize}px`);
     if (!s.liveHoverPreview) this.live?.stop();
     if (prev.homeWidth !== s.homeWidth) this.app.dataset.homeWidth = s.homeWidth;
+    if (prev.homeBanner !== s.homeBanner || prev.homeSeasonLogo !== s.homeSeasonLogo) this.syncNativeBanner();
     if (prev.homeHide.join() !== s.homeHide.join()) { this.cardCache.clear(); this.syncHide(); this.repaint(); }
     const order = normalizeHomeOrder(s.homeOrder);
     if (order.join('|') !== this.orderKey) this.applyOrder(order);
@@ -255,6 +257,9 @@ export class MarginApp {
   }
   private headEl!: HTMLElement;
   private heroEl!: HTMLElement;
+  private bannerHost!: HTMLElement;
+  private bannerData: HomeBannerData | null = null;
+  private bannerRequest = 0;
   private heroAway = false;
   private measureStickyBar?: () => void;
   private mainEl!: HTMLElement;
@@ -282,6 +287,44 @@ export class MarginApp {
     this.heroAway = away;
     this.headEl.classList.toggle('hs-away', away);
     this.app.classList.toggle('hs-away', away);
+    this.syncBannerOverlay();
+  }
+
+  /** 顶栏是否仍在原版 Banner 上方；是则透明叠放并暂时收起小电视。 */
+  private syncBannerOverlay(): void {
+    if (!this.bannerHost || this.bannerHost.hidden) {
+      this.app?.classList.remove('banner-over');
+      return;
+    }
+    const banner = this.bannerHost.getBoundingClientRect();
+    const head = this.headEl.getBoundingClientRect();
+    this.app.classList.toggle('banner-over', banner.bottom >= head.bottom - 0.5);
+  }
+
+  /** 首页可选的 B 站原版 Banner 与季节 Logo（GitHub #357）。 */
+  private syncNativeBanner(): void {
+    const token = ++this.bannerRequest;
+    const { homeBanner, homeSeasonLogo } = this.settings;
+    const brand = this.head.el.querySelector<HTMLElement>('.brand');
+    const apply = (data: HomeBannerData | null) => {
+      if (token !== this.bannerRequest || !this.app?.isConnected) return;
+      this.bannerData = data;
+      const showBanner = homeBanner && !!data?.pic;
+      this.app.classList.toggle('has-native-banner', showBanner);
+      if (showBanner) {
+        this.bannerHost.replaceChildren(createNativeBanner(data!, homeSeasonLogo && !!data!.litpic));
+        this.bannerHost.hidden = false;
+      } else {
+        this.bannerHost.replaceChildren();
+        this.bannerHost.hidden = true;
+      }
+      syncSeasonBrand(brand, data, !showBanner && homeSeasonLogo);
+      this.measureStickyBar?.();
+      this.syncHeroAway();
+    };
+    if (!homeBanner && !homeSeasonLogo) { apply(null); return; }
+    if (this.bannerData) { apply(this.bannerData); return; }
+    void loadHomeBanner().then(apply).catch(() => apply(null));
   }
 
   /** 按设置顺序移动同一批节点；不重建 DOM，吸顶/无限滚动/预览/事件都保留 */
@@ -401,6 +444,7 @@ export class MarginApp {
     const footer = h('footer', { class: 'foot' }, h('span', {}, '映间 MARGIN · 非 B 站官方'));
     const main = h('main', { class: 'main' });
     this.mainEl = main;
+    this.bannerHost = h('div', { class: 'native-banner-host', hidden: true });
     this.sectionNodes = new Map<HomeSection, Node[]>([
       ['hero', [heroS.scrim, hero]],
       ['dash', [this.dash]],
@@ -411,6 +455,7 @@ export class MarginApp {
     this.app = h('div', { class: 'app home', 'data-glass': this.settings.glass, 'data-glass-preset': this.settings.glassPreset },
       this.bg.el,
       header,
+      this.bannerHost,
       main,
       exit,
       this.panel.sheet.el,
@@ -489,15 +534,23 @@ export class MarginApp {
       releaseAt = this.app.scrollTop + mark.top - top;
       stickAt = releaseAt + mark.height;
       syncBarStuck();
+      this.syncBannerOverlay();
     };
     const stickySizes = new ResizeObserver(this.measureStickyBar);
     stickySizes.observe(this.app);
     stickySizes.observe(main);
     for (const section of main.children) stickySizes.observe(section);
+    const bannerSizes = new ResizeObserver(() => {
+      this.measureStickyBar?.();
+      this.syncHeroAway();
+    });
+    bannerSizes.observe(this.bannerHost);
     this.measureStickyBar();
     document.addEventListener('margin:page-dispose', () => {
+      this.bannerRequest++;
       this.recommendationRequest.abort();
       stickySizes.disconnect();
+      bannerSizes.disconnect();
       cancelAnimationFrame(this.bgStart);
       cancelAnimationFrame(heroFrame);
       this.measureStickyBar = undefined;
@@ -531,6 +584,7 @@ export class MarginApp {
     };
     hashOpen();
     addEventListener('hashchange', hashOpen);
+    this.syncNativeBanner();
     mountUpdateNotice(this.app);
     mountUpdateReminder(this.app);
 
