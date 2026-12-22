@@ -167,6 +167,25 @@ try {
     assert.ok(await menu.evaluate(el=>el.scrollWidth <= el.clientWidth + 1),'wide header clipped its shortcuts');
     assert.equal(await page.locator('#margin-watch-top .upload').evaluate(el=>getComputedStyle(el).whiteSpace),'nowrap');
   }
+  await page.goto('https://www.bilibili.com/video/BV1mdxN68E7F/', { waitUntil: 'domcontentloaded' });
+  const listen = page.locator('#margin-watch-top').getByRole('button', { name: '听歌', exact: true });
+  await listen.waitFor();
+  assert.equal(await listen.isVisible(), true, 'listening entry should be visible by default');
+  await page.locator('#margin-watch-top .hd-settings').click();
+  await page.getByRole('tab', { name: '搜索与顶栏', exact: true }).click();
+  await page.getByRole('button', { name: /顶栏入口/ }).click();
+  const listenToggle = page.getByRole('switch', { name: '顶栏显示听歌', exact: true });
+  assert.equal(await listenToggle.getAttribute('aria-checked'), 'true');
+  await listenToggle.click();
+  await listen.waitFor({ state: 'hidden' });
+  assert.equal(await sw.evaluate(async () => {
+    const settings = (await chrome.storage.local.get('margin:settings'))['margin:settings'];
+    return settings.headHide.includes('听歌');
+  }), true, 'hiding the listening entry should persist in headHide');
+  await listenToggle.click();
+  await listen.waitFor();
+  assert.equal(await listen.isVisible(), true, 'listening entry should reappear when re-enabled');
+  console.log('PASS listening entry toggles from the top-bar drawer and persists');
   assert.deepEqual(errors, []);
 } finally {
   writeFileSync(join(out, 'results.json'), JSON.stringify({ results, errors }, null, 2));

@@ -14,7 +14,7 @@ import { toast } from './controls';
 import { addWatchLater } from '../api/search';
 import { resumeWatchLater } from '../api/watchlater-resume';
 import { createFavorites } from './favorites';
-import { COURSE_ENTRY, createHeader, type Header, SEARCH_COMMAND_ENTRY, SITE_LINKS } from './header';
+import { COURSE_ENTRY, createHeader, type Header, LISTEN_ENTRY, SEARCH_COMMAND_ENTRY, SITE_LINKS } from './header';
 import { attachPreview } from './preview';
 import { createSettingsPanel, type SettingsPanel } from './settings-panel';
 import type { Sheet } from './sheet';
@@ -170,7 +170,7 @@ export class WatchSkin {
       filter: this.filter,
       tabs: [
         ...SITE_LINKS,
-        ...(isWatch ? [{ title: '加入列表', icon: ICONS.later, run: enqueue }, { title: '听歌', icon: LISTEN_ICON, run: () => { void this.openMusic(); } }] : []),
+        ...(isWatch ? [{ title: '加入列表', icon: ICONS.later, run: enqueue }, { title: LISTEN_ENTRY, icon: LISTEN_ICON, run: () => { void this.openMusic(); } }] : []),
         'separator',
         { title: '收藏', icon: ICONS.fav, run: () => this.fav.open() },
         { title: '稍后', icon: ICONS.later, run: () => later.open() },

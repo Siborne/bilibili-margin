@@ -16,7 +16,8 @@ import { clampBatchSize } from '../../shared/batch';
 import { fmtCount, h, icon, ICONS } from '../dom';
 import { createSettingsPage, setSettingsDrawerOpen, type SettingsPage } from './settings-page';
 import { preferenceName, preferenceValue, resetPreferences, type Preference } from './settings-preferences';
-import { COURSE_ENTRY, SEARCH_COMMAND_ENTRY, SITE_LINKS } from './header';
+import { COURSE_ENTRY, LISTEN_ENTRY, SEARCH_COMMAND_ENTRY, SITE_LINKS } from './header';
+import { MUSIC_ICONS } from './music-icons';
 import { appPoll, appQr, appRemember, appRevoke, appState } from '../api/appfeed';
 import { clearLoc, loadLoc, savedLoc, setLoc as setLocWithName } from '../api/weather';
 import { releaseHistory } from './release-history';
@@ -186,7 +187,7 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
   fontReset.addEventListener('click', () => { fontIn.value = ''; saveFont(); });
   const fontBox = h('div', { class: 'city-box' }, h('div', { class: 'city-row' }, fontIn, fontReset));
   // 顶栏入口（v0.47.1）：每行一个开关；B 站入口可以上下调顺序
-  const OWN: [string, string][] = [['收藏', ICONS.fav], ['稍后', ICONS.later], [COURSE_ENTRY.title, COURSE_ENTRY.icon], ['足迹', ICONS.heat], ['原版', ICONS.exit], ['投稿', ICONS.upload]];
+  const OWN: [string, string][] = [['收藏', ICONS.fav], ['稍后', ICONS.later], [LISTEN_ENTRY, MUSIC_ICONS.headphones], [COURSE_ENTRY.title, COURSE_ENTRY.icon], ['足迹', ICONS.heat], ['原版', ICONS.exit], ['投稿', ICONS.upload]];
   const headList = h('div', { class: 'hl', role: 'list', 'aria-label': '顶栏入口' });
   const movable = [...SITE_LINKS.map((l) => [l.title,l.icon]),...OWN.filter(([title]) => title !== '投稿')];
   const siteOrder = (st: Settings) => [...st.headOrder.filter((t) => movable.some(([label]) => label === t)),...movable.map(([label]) => label).filter((t) => !st.headOrder.includes(t))];
@@ -811,7 +812,7 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
     row('顶栏显示文字', '在快捷入口图标旁显示名称，默认关闭', labelsT),
     row('顶栏固定在页面顶部', '开启后顶栏停留在页面最上方随页面滚走，不再跟随滚动悬浮遮挡内容', headerStaticT),
     drawer('顶栏入口', s => { const n = s.headHide.length + Number(!s.courseEnabled); return n ? `已隐藏 ${n} 个` : '全部显示'; },
-      h('p', { class: 'sd-note' }, '「课程」默认关闭，开启后显示顶栏书本入口，并应用课程列表与播放页样式。「足迹」位于首页顶栏。「原版」位于播放、搜索及其他换肤页顶栏。可用箭头调整入口顺序'),
+      h('p', { class: 'sd-note' }, '「课程」默认关闭，开启后显示顶栏书本入口，并应用课程列表与播放页样式。「听歌」仅显示在播放页顶栏，关闭后仍可通过命令面板使用聆听模式。「足迹」位于首页顶栏。「原版」位于播放、搜索及其他换肤页顶栏。可用箭头调整入口顺序'),
       headList, h('div', { class: 'hl-foot' }, headReset)));
 
   sheet.section('playback', '播放页', '播放器、评论和弹幕。',

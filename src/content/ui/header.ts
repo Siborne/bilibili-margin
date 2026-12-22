@@ -52,6 +52,7 @@ export const SITE_LINKS: TabSpec[] = [
 type OpenSearch = (q: string, origin?: HTMLElement) => void;
 export const SEARCH_COMMAND_ENTRY = '搜索页命令按钮';
 export const COURSE_ENTRY: TabSpec = { title: '课程', icon: ICONS.book, href: 'https://mall.bilibili.com/lesson/list' };
+export const LISTEN_ENTRY = '听歌';
 
 function searchField(onSearch?: OpenSearch): HTMLFormElement {
   let searchStyle: Settings['searchStyle'] = 'classic';
