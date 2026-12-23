@@ -171,7 +171,8 @@ export class VideoProgressView {
   }
 
   private setPosition(left: number, top: number): void {
-    const rect = this.el.getBoundingClientRect();
+    const rect = this.visibleRect();
+    if (!rect || innerWidth <= 0 || innerHeight <= 0) return;
     const margin = 8;
     const maxLeft = Math.max(margin, innerWidth - rect.width - margin);
     const maxTop = Math.max(margin, innerHeight - rect.height - margin);
@@ -184,7 +185,13 @@ export class VideoProgressView {
 
   private clampPosition(): void {
     if (!this.positioned) return;
-    const rect = this.el.getBoundingClientRect();
+    const rect = this.visibleRect();
+    if (!rect) return;
     this.setPosition(rect.left, rect.top);
+  }
+
+  private visibleRect(): DOMRect | null {
+    const rect = this.el.getBoundingClientRect();
+    return rect.width > 0 && rect.height > 0 ? rect : null;
   }
 }

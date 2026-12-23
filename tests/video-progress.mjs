@@ -162,6 +162,32 @@ try {
   }), true);
   console.log('PASS progress card can be dragged within the viewport');
 
+  await page.evaluate(() => {
+    const player = document.querySelector('.bpx-player-container');
+    const button = document.createElement('button');
+    button.id = 'vp-fullscreen';
+    button.type = 'button';
+    button.textContent = '全屏';
+    button.style.cssText = 'position:fixed;right:8px;bottom:8px;z-index:2147483647';
+    button.addEventListener('click', () => { void player.requestFullscreen(); });
+    document.body.append(button);
+  });
+  const top = page.locator('#margin-watch-top');
+  await page.locator('#vp-fullscreen').click();
+  await page.waitForFunction(() => !!document.fullscreenElement);
+  await top.waitFor({ state: 'hidden' });
+  await page.evaluate(() => window.dispatchEvent(new Event('resize')));
+  await page.evaluate(() => document.exitFullscreen());
+  await page.waitForFunction(() => !document.fullscreenElement);
+  await top.waitFor({ state: 'visible' });
+  await page.waitForTimeout(80);
+  const restored = await panel.boundingBox();
+  assert(restored.x > 50 && restored.y > 50, `floating progress jumped to the top-left after fullscreen: ${JSON.stringify(restored)}`);
+  assert(Math.abs(restored.x - after.x) <= 1 && Math.abs(restored.y - after.y) <= 1,
+    `floating progress must return to its dragged position: ${JSON.stringify({ after, restored })}`);
+  await page.evaluate(() => document.getElementById('vp-fullscreen')?.remove());
+  console.log('PASS dragged floating progress keeps its position after fullscreen round-trip');
+
   await panel.locator('.vp-min').click();
   assert.equal(await panel.getAttribute('data-minimized'), 'true');
   assert.equal(await panel.locator('.vp-grid').isVisible(), false);
