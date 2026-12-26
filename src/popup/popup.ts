@@ -134,6 +134,9 @@ function paint(s: Settings): void {
       void chrome.runtime.sendMessage({ margin: 'open-wallpaper-manager' }).catch(() => {});
     });
   });
+  $('#openDownloads').addEventListener('click', () => {
+    void chrome.tabs.create({ url: chrome.runtime.getURL('download.html') }).catch(() => {});
+  });
 })();
 
 // 手动安装（zip 解压）不会自动更新：没有 update_url 时，向 GitHub Releases 查询最新版本并提示。

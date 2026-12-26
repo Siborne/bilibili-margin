@@ -99,9 +99,10 @@ async function handleApp(m: AppMessage): Promise<unknown> {
 }
 
 type OpenVideoTabMessage = { margin: 'open-video-tab'; bvid: string };
+type OpenDownloadMessage = { margin: 'open-download'; bvid: string; part?: number };
 
-chrome.runtime.onMessage.addListener((m: FpMessage | AppMessage | HistoryMessage | WeatherLocationMessage | OpenVideoTabMessage | SettingsWrite | SettingsMembershipWrite | ScArchiveWrite | { margin: 'claim-update-reminder' } | { margin: 'check-release'; mode: ReleaseCheckMode } | { margin: 'open-release-check' } | { margin: 'open-release-page'; url?: unknown } | { margin: 'open-wallpaper-manager' }, sender, reply) => {
-  if (!m || !['app', 'fp', 'privacy', 'weather-location', 'settings', 'live-sc-archive', 'claim-update-reminder', 'open-video-tab', 'check-release', 'open-release-check', 'open-release-page', 'open-wallpaper-manager'].includes(m.margin)) return;
+chrome.runtime.onMessage.addListener((m: FpMessage | AppMessage | HistoryMessage | WeatherLocationMessage | OpenVideoTabMessage | OpenDownloadMessage | SettingsWrite | SettingsMembershipWrite | ScArchiveWrite | { margin: 'claim-update-reminder' } | { margin: 'check-release'; mode: ReleaseCheckMode } | { margin: 'open-release-check' } | { margin: 'open-release-page'; url?: unknown } | { margin: 'open-wallpaper-manager' }, sender, reply) => {
+  if (!m || !['app', 'fp', 'privacy', 'weather-location', 'settings', 'live-sc-archive', 'claim-update-reminder', 'open-video-tab', 'open-download', 'check-release', 'open-release-check', 'open-release-page', 'open-wallpaper-manager'].includes(m.margin)) return;
   if (!trustedSender(sender, chrome.runtime.id)) { reply({ ok: false, error: '消息来源无效' }); return; }
   if (m.margin === 'settings') {
     writeSettings(m).then(settings => reply({ settings }), () => reply({ ok: false }));
@@ -136,6 +137,20 @@ chrome.runtime.onMessage.addListener((m: FpMessage | AppMessage | HistoryMessage
     const url = chrome.runtime.getURL('wallpaper.html');
     chrome.tabs.create({ url })
       .then(() => reply({ ok: true }), () => reply({ ok: false }));
+    return true;
+  }
+  if (m.margin === 'open-download') {
+    if (!/^BV[0-9A-Za-z]{10}$/.test(m.bvid) || (m.part !== undefined && (!Number.isInteger(m.part) || m.part < 1 || m.part > 10000))) {
+      reply({ ok: false });
+      return true;
+    }
+    const query = new URLSearchParams({ bvid: m.bvid });
+    if (m.part && m.part > 1) query.set('p', String(m.part));
+    chrome.tabs.create({
+      url: chrome.runtime.getURL(`download.html?${query}`),
+      windowId: sender.tab?.windowId,
+      active: true,
+    }).then(() => reply({ ok: true }), () => reply({ ok: false }));
     return true;
   }
   if (m.margin === 'open-video-tab') {
