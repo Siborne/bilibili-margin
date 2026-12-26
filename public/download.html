@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>下载中心 · 映间 MARGIN</title>
+<link rel="stylesheet" href="download.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="https://www.bilibili.com/" target="_blank" rel="noopener">
+    <span class="brand-mark" aria-hidden="true">M</span>
+    <span><b>映间</b><small>MARGIN · DOWNLOAD</small></span>
+  </a>
+  <div class="privacy">本地下载 · 不上传视频与账号凭据</div>
+</header>
+<main>
+  <section class="lookup">
+    <label for="link">视频地址或 BV 号</label>
+    <div class="lookup-row">
+      <input id="link" type="text" spellcheck="false" autocomplete="off" placeholder="https://www.bilibili.com/video/BV…">
+      <button id="lookup" class="button primary" type="button">解析</button>
+    </div>
+    <p id="boot-status" class="hint" role="status">从视频播放页点击「下载」可自动填入当前视频。</p>
+    <div class="destination">
+      <div class="destination-copy">
+        <span>成品保存到</span>
+        <b id="destination-name">浏览器默认下载目录</b>
+        <small id="destination-note">选择文件夹后，队列中的成品会直接保存到那里</small>
+      </div>
+      <div class="destination-actions">
+        <button id="reset-destination" class="button quiet" type="button" hidden>恢复默认</button>
+        <button id="pick-destination" class="button" type="button">选择文件夹</button>
+      </div>
+    </div>
+  </section>
+
+  <section id="source" class="card source" hidden>
+    <div class="cover"><img id="cover" alt=""></div>
+    <div class="source-copy">
+      <p class="eyebrow">已解析</p>
+      <h1 id="title"></h1>
+      <p id="meta" class="muted"></p>
+      <div class="fields">
+        <label>分 P<select id="part"></select></label>
+        <label>画质<select id="quality"></select></label>
+        <label>保存内容<select id="mode"></select></label>
+      </div>
+      <p id="estimate" class="estimate"></p>
+      <label id="all-parts-row" class="all-parts" hidden>
+        <input id="all-parts" type="checkbox">
+        <span>下载全部分 P（<b id="part-count">1</b> 项）</span>
+      </label>
+      <div class="actions">
+        <button id="start" class="button primary" type="button">加入下载队列</button>
+        <span id="start-hint" class="muted"></span>
+      </div>
+    </div>
+  </section>
+
+  <section id="active" class="card active" hidden>
+    <div class="section-head">
+      <div>
+        <p class="eyebrow">当前任务</p>
+        <h2 id="active-title"></h2>
+      </div>
+      <span id="active-status" class="status"></span>
+    </div>
+    <div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i id="bar"></i></div>
+    <div class="progress-copy"><span id="phase"></span><span id="amount"></span></div>
+    <div class="task-actions">
+      <button id="pause" class="button" type="button">暂停</button>
+      <button id="cancel" class="button danger" type="button">取消并清理</button>
+    </div>
+  </section>
+
+  <section class="history-section">
+    <div class="section-head">
+      <div>
+        <p class="eyebrow">任务记录</p>
+        <h2>下载队列</h2>
+        <p id="queue-summary" class="queue-summary" hidden></p>
+      </div>
+      <button id="clear-done" class="button quiet" type="button">清除已完成</button>
+    </div>
+    <div id="history" class="history"></div>
+  </section>
+</main>
+<div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+<script src="download.js"></script>
+</body>
+</html>

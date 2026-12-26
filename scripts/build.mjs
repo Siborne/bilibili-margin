@@ -66,6 +66,7 @@ const entries = [
   { name: 'modalFrame', entry: 'src/content/modal-frame.ts' },
   { name: 'popup', entry: 'src/popup/popup.ts' },
   { name: 'background', entry: 'src/background/sw.ts' },
+  { name: 'download', entry: 'src/download/main.ts' },
   { name: 'autoplayExt', entry: 'src/content/autoplay-ext.ts' },
   { name: 'liveScSource', entry: 'src/content/live-sc-source.ts' },
   { name: 'wallpaperStage', entry: 'src/wallpaper/stage.ts' },
@@ -147,6 +148,7 @@ for (const section of changelog.split(/^## /m).slice(1)) {
 if (history[0]?.version !== 'v' + manifest.version_name) throw new Error('Release archive must start with the current version');
 await writeFile('dist/pages/release-history.json', JSON.stringify(history));
 await cp('public', 'dist', { recursive: true });
+await cp('node_modules/mediabunny/LICENSE', 'dist/third-party/Mediabunny-LICENSE.txt');
 // 本地迭代只追加第四段，保留上游正式版本、更新日志与发布检查。
 if (pkg.marginLocalRevision != null) {
   const revision = pkg.marginLocalRevision;

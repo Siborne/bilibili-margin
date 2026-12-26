@@ -7,7 +7,7 @@
   "version_name": "0.7.60",
   "minimum_chrome_version": "111",
   "content_security_policy": {
-    "extension_pages": "script-src 'self'; object-src 'none'; base-uri 'none'; connect-src 'self' https://app.bilibili.com https://api.github.com https://github.com https://ipwho.is https://api.open-meteo.com https://geocoding-api.open-meteo.com https://www.nmc.cn",
+    "extension_pages": "script-src 'self'; object-src 'none'; base-uri 'none'; connect-src 'self' https://app.bilibili.com https://api.bilibili.com https://*.bilivideo.com:* https://*.bilivideo.cn:* https://*.biliapi.net:* https://*.akamaized.net:* https://*.szbdyd.com:* https://*.mountaintoys.cn:* https://*.ourdvsss.com:* https://*.hdslb.com:* https://api.github.com https://github.com https://ipwho.is https://api.open-meteo.com https://geocoding-api.open-meteo.com https://www.nmc.cn",
     "sandbox": "sandbox allow-scripts; script-src 'self' 'unsafe-eval'; worker-src 'self' blob:; img-src 'self' blob: data:; media-src 'self' blob: data:; connect-src 'self' blob: data:"
   },
   "sandbox": {
@@ -31,10 +31,22 @@
   },
   "permissions": [
     "storage",
-    "alarms"
+    "alarms",
+    "downloads",
+    "unlimitedStorage",
+    "declarativeNetRequestWithHostAccess"
   ],
   "host_permissions": [
-    "https://app.bilibili.com/*"
+    "https://app.bilibili.com/*",
+    "https://api.bilibili.com/*",
+    "https://*.bilivideo.com/*",
+    "https://*.bilivideo.cn/*",
+    "https://*.biliapi.net/*",
+    "https://*.akamaized.net/*",
+    "https://*.szbdyd.com/*",
+    "https://*.mountaintoys.cn/*",
+    "https://*.ourdvsss.com/*",
+    "https://*.hdslb.com/*"
   ],
   "optional_host_permissions": [
     "https://github.com/*"
