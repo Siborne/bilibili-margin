@@ -1,0 +1,253 @@
+// 下载中心端到端测试：加载真实扩展，伪造 B 站接口和 CDN Range 响应，点击界面完成无损合流与浏览器落盘。
+//   npm run build && node tests/download.mjs
+import { chromium } from 'playwright';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+
+const EXT = resolve(process.env.DOWNLOAD_EXT || 'dist');
+if (!existsSync(join(EXT, 'manifest.json'))) {
+  console.error('dist/ 不存在，先 npm run build');
+  process.exit(2);
+}
+if (spawnSync('ffmpeg', ['-version'], { stdio: 'ignore' }).status !== 0 || spawnSync('ffprobe', ['-version'], { stdio: 'ignore' }).status !== 0) {
+  console.error('端到端下载测试需要 ffmpeg 和 ffprobe（只用于生成与检查测试样本）');
+  process.exit(2);
+}
+
+const root = mkdtempSync(join(tmpdir(), 'margin-download-e2e-'));
+const profile = join(root, 'profile');
+const downloadDirectory = join(root, 'downloads');
+const videoPath = join(root, 'video.m4s');
+const audioPath = join(root, 'audio.m4s');
+const run = (args) => execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', ...args], { stdio: 'pipe' });
+run([
+  '-f', 'lavfi', '-i', 'color=c=0x00aeec:s=320x180:r=24:d=1',
+  '-an', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-movflags', 'frag_keyframe+empty_moov+default_base_moof',
+  '-f', 'mp4', videoPath,
+]);
+run([
+  '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000:duration=1',
+  '-vn', '-c:a', 'aac', '-b:a', '96k', '-movflags', 'frag_keyframe+empty_moov+default_base_moof',
+  '-f', 'mp4', audioPath,
+]);
+const video = readFileSync(videoPath);
+const audio = readFileSync(audioPath);
+mkdirSync(downloadDirectory, { recursive: true });
+
+const context = await chromium.launchPersistentContext(profile, {
+  channel: 'chromium',
+  headless: true,
+  args: ['--headless=new', '--no-sandbox', `--disable-extensions-except=${EXT}`, `--load-extension=${EXT}`],
+});
+let failed = false;
+try {
+  let sw = context.serviceWorkers()[0];
+  if (!sw) sw = await context.waitForEvent('serviceworker', { timeout: 10_000 });
+  const extensionId = new URL(sw.url()).host;
+  const binary = (bytes) => ({ status: 200, contentType: 'application/octet-stream', body: bytes });
+  const rangeResponse = async (route, bytes) => {
+    const value = route.request().headers().range || '';
+    const match = /bytes=(\d+)-(\d*)/.exec(value);
+    if (!match) return route.fulfill(binary(bytes));
+    await new Promise((resolve) => setTimeout(resolve, 350));
+    const start = Number(match[1]);
+    const end = Math.min(bytes.length - 1, Number(match[2] || bytes.length - 1));
+    return route.fulfill({
+      status: 206,
+      headers: {
+        'Content-Type': 'video/mp4',
+        'Content-Range': `bytes ${start}-${end}/${bytes.length}`,
+        'Content-Length': String(end - start + 1),
+      },
+      body: bytes.subarray(start, end + 1),
+    });
+  };
+  const mixin = '0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_-';
+  await context.route('https://api.bilibili.com/**', async (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname.endsWith('/x/web-interface/nav')) {
+      return route.fulfill({
+        ...binary(JSON.stringify({
+          code: -101,
+          data: { wbi_img: { img_url: `https://i0.hdslb.com/bfs/wbi/${mixin}.png`, sub_url: `https://i0.hdslb.com/bfs/wbi/${mixin}.png` } },
+        })),
+        headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' },
+      });
+    }
+    if (url.pathname.endsWith('/x/web-interface/view')) {
+      const secondVideo = url.searchParams.get('bvid') === 'BV1xx411c7mE';
+      return route.fulfill({
+        ...binary(JSON.stringify({
+          code: 0,
+          data: {
+            bvid: secondVideo ? 'BV1xx411c7mE' : 'BV1xx411c7mD', aid: secondVideo ? 2 : 1,
+            cid: secondVideo ? 200 : 100, title: secondVideo ? '队列第二个视频' : '下载测试视频', pic: '', duration: secondVideo ? 1 : 2,
+            owner: { name: '测试 UP' },
+            pages: secondVideo
+              ? [{ cid: 200, page: 1, part: '正片', duration: 1 }]
+              : [{ cid: 100, page: 1, part: '第一集', duration: 1 }, { cid: 101, page: 2, part: '第二集', duration: 1 }],
+          },
+        })),
+        headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' },
+      });
+    }
+    if (url.pathname.endsWith('/x/player/wbi/playurl')) {
+      return route.fulfill({
+        ...binary(JSON.stringify({
+          code: 0,
+          data: {
+            quality: 80,
+            timelength: 1000,
+            support_formats: [{ quality: 80, new_description: '1080P 高清' }],
+            dash: {
+              duration: 1,
+              video: [{
+                id: 80, baseUrl: 'https://upos-sz-mirrorcos.bilivideo.com/video.m4s',
+                backupUrl: ['https://upos-sz-mirrorali.bilivideo.com/video.m4s'],
+                bandwidth: 1000, codecs: 'avc1.64001e', width: 320, height: 180, frameRate: 24,
+              }],
+              audio: [{
+                id: 30280, baseUrl: 'https://upos-sz-mirrorcos.bilivideo.com/audio.m4s',
+                backupUrl: ['https://upos-sz-mirrorali.bilivideo.com/audio.m4s'],
+                bandwidth: 96000, codecs: 'mp4a.40.2',
+              }],
+            },
+          },
+        })),
+        headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' },
+      });
+    }
+    return route.abort();
+  });
+  const deniedOnce = new Set();
+  await context.route('https://*.bilivideo.com/**', (route) => {
+    const name = new URL(route.request().url()).pathname;
+    if (!deniedOnce.has(name)) {
+      deniedOnce.add(name);
+      return route.fulfill({ status: 403, body: 'expired test signature' });
+    }
+    return rangeResponse(route, name.endsWith('audio.m4s') ? audio : video);
+  });
+
+  const page = await context.newPage();
+  await page.addInitScript(() => {
+    window.showDirectoryPicker = async () => {
+      const root = await navigator.storage.getDirectory();
+      const handle = await root.getDirectoryHandle('chosen-downloads', { create: true });
+      return new Proxy(handle, {
+        get(target, property) {
+          if (property === 'queryPermission' || property === 'requestPermission') return async () => 'granted';
+          const value = Reflect.get(target, property, target);
+          return typeof value === 'function' ? value.bind(target) : value;
+        },
+      });
+    };
+  });
+  const cdp = await context.newCDPSession(page);
+  await cdp.send('Browser.setDownloadBehavior', {
+    behavior: 'allow',
+    downloadPath: downloadDirectory,
+    eventsEnabled: true,
+  });
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  page.on('console', (message) => {
+    if (message.type() === 'error' && !message.text().includes('status of 403')) errors.push(`console: ${message.text()}`);
+  });
+  await page.goto(`chrome-extension://${extensionId}/download.html?bvid=BV1xx411c7mD`, { waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('#source:not([hidden])', { timeout: 15_000 });
+  await page.waitForFunction(() => document.querySelector('#title')?.textContent === '下载测试视频');
+  const title = await page.locator('#title').textContent();
+  const quality = await page.locator('#quality option').first().textContent();
+  if (title !== '下载测试视频' || !quality?.includes('1080P')) throw new Error(`解析结果不正确：${title} / ${quality}`);
+  const rules = await page.evaluate(async () => chrome.declarativeNetRequest.getSessionRules());
+  if (!rules.some((rule) => rule.action.requestHeaders?.some((header) => header.header.toLowerCase() === 'referer' && header.value === 'https://www.bilibili.com/'))) {
+    throw new Error('下载中心没有安装媒体请求头规则');
+  }
+  const second = await context.newPage();
+  await second.goto(`chrome-extension://${extensionId}/download.html`, { waitUntil: 'domcontentloaded' });
+  await second.waitForFunction(() => document.querySelector('#boot-status')?.textContent?.includes('另一个标签页'));
+  await second.close();
+  await page.locator('#mode').selectOption('merged');
+
+  await page.locator('#pick-destination').click();
+  await page.waitForFunction(() => document.querySelector('#destination-name')?.textContent === 'chosen-downloads');
+  await page.locator('#start').click();
+  await page.waitForFunction(() => document.querySelector('#active-status')?.textContent === '已完成', null, { timeout: 20_000 });
+  const custom = await page.evaluate(async () => {
+    const root = await navigator.storage.getDirectory();
+    const directory = await root.getDirectoryHandle('chosen-downloads');
+    for await (const [name, handle] of directory) {
+      if (handle.kind !== 'file') continue;
+      const file = await handle.getFile();
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      let binary = '';
+      for (const byte of bytes) binary += String.fromCharCode(byte);
+      return { name, base64: btoa(binary) };
+    }
+    return null;
+  });
+  if (!custom) throw new Error('没有把成品保存到用户选择的文件夹');
+  const customPath = join(root, 'custom-destination.mp4');
+  writeFileSync(customPath, Buffer.from(custom.base64, 'base64'));
+  const customProbe = JSON.parse(execFileSync('ffprobe', [
+    '-v', 'error', '-show_entries', 'stream=codec_type', '-of', 'json', customPath,
+  ], { encoding: 'utf8' }));
+  if (customProbe.streams.map((stream) => stream.codec_type).sort().join(',') !== 'audio,video') {
+    throw new Error(`自选文件夹中的输出文件不正确：${custom.name}`);
+  }
+  await page.evaluate(async () => {
+    const root = await navigator.storage.getDirectory();
+    await root.removeEntry('chosen-downloads', { recursive: true });
+  });
+  await page.locator('#clear-done').click();
+  await page.waitForSelector('.history-empty');
+  await page.locator('#reset-destination').click();
+  await page.waitForFunction(() => document.querySelector('#destination-name')?.textContent === '浏览器默认下载目录');
+
+  await page.locator('#all-parts').check();
+  await page.locator('#start').click();
+  await page.locator('#link').fill('https://www.bilibili.com/video/BV1xx411c7mE');
+  await page.locator('#lookup').click();
+  await page.waitForFunction(() => document.querySelector('#title')?.textContent === '队列第二个视频');
+  await page.locator('#start').click();
+  let downloads = [];
+  let queueError = null;
+  const deadline = Date.now() + 45_000;
+  while (Date.now() < deadline) {
+    downloads = await page.evaluate(async () => (await chrome.downloads.search({})).map((item) => ({ filename: item.filename, state: item.state })));
+    if (downloads.filter((item) => item.state === 'complete').length >= 3) break;
+    await page.waitForTimeout(500);
+  }
+  if (downloads.filter((item) => item.state === 'complete').length < 3) {
+    queueError = new Error('等待队列完成超时');
+  }
+  if (queueError) {
+    const debug = await page.evaluate(() => ({
+      status: document.querySelector('#active-status')?.textContent,
+      phase: document.querySelector('#phase')?.textContent,
+      history: document.querySelector('#history')?.textContent,
+    }));
+    throw new Error(`等待任务完成超时：${JSON.stringify({ ...debug, downloads })}；页面错误：${errors.join(' | ')}`, { cause: queueError });
+  }
+  const completed = downloads.filter((item) => item.state === 'complete');
+  if (completed.length !== 3) throw new Error(`队列没有完成 3 个任务：${JSON.stringify(downloads)}`);
+  for (const item of completed) {
+    const probe = JSON.parse(execFileSync('ffprobe', [
+      '-v', 'error', '-show_entries', 'stream=codec_type', '-of', 'json', item.filename,
+    ], { encoding: 'utf8' }));
+    const kinds = probe.streams.map((stream) => stream.codec_type).sort().join(',');
+    if (kinds !== 'audio,video' || !item.filename.endsWith('.mp4')) throw new Error(`输出文件不正确：${kinds} @ ${item.filename}`);
+  }
+  if (errors.length) throw new Error(`下载中心发生页面错误：${errors.join('; ')}`);
+  console.log(`PASS download e2e: custom folder + 3 queued downloads (2 parts + 1 video)`);
+} catch (error) {
+  failed = true;
+  console.error(`FAIL download e2e: ${error instanceof Error ? error.stack || error.message : error}`);
+} finally {
+  await context.close();
+  rmSync(root, { recursive: true, force: true });
+}
+process.exitCode = failed ? 1 : 0;
