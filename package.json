@@ -28,6 +28,7 @@
     "test:account-motion": "node tests/account-motion.mjs",
     "test:reported-issues": "node tests/reported-issues.mjs",
     "test:watch-share": "node tests/watch-share.mjs",
+    "test:download": "node tests/download.mjs",
     "test:watch-startup": "node tests/watch-startup.mjs && node tests/watch-card-startup.mjs",
     "test:video-progress": "node tests/video-progress.mjs",
     "test:feedback": "node tests/header-feedback.mjs && node tests/watch-auto-mode.mjs && node tests/lightbox.mjs && node tests/app-auth-feedback.mjs && node tests/settings-thumbnails.mjs",
@@ -57,6 +58,7 @@
   },
   "dependencies": {
     "dompurify": "3.5.1",
+    "mediabunny": "1.66.8",
     "qrcode-generator": "^2.0.4",
     "three": "0.187.0",
     "webwallgl": "^3.1.1"
