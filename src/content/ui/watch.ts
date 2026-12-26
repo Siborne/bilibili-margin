@@ -93,6 +93,16 @@ export class WatchSkin {
     const isWatch = kind === 'watch';
     const isFestival = kind === 'festival';
     const hasPlayer = isWatch || isFestival;
+    const downloadTarget = () => {
+      const bvid = /^\/video\/(BV[0-9A-Za-z]{10})\/?$/.exec(location.pathname)?.[1];
+      return bvid ? { bvid, part: Number(new URLSearchParams(location.search).get('p')) || 1 } : null;
+    };
+    const downloadBv = isWatch && downloadTarget();
+    const openDownload = () => {
+      const target = downloadTarget();
+      if (!target) return;
+      void chrome.runtime.sendMessage({ margin: 'open-download', ...target });
+    };
     if (isWatch && /^\/list\/watchlater\/?$/.test(location.pathname)) void resumeWatchLater();
     if (isWatch) this.bg.cap(30);
     // 全局换皮样式（watch.css + pages.css）由入口脚本在 document_start 挂上（见 main.ts skinStyle），这里只补类名
@@ -139,6 +149,7 @@ export class WatchSkin {
       { id: 'w-comments', title: '看评论', cat: '跳转', icon: ICONS.message, keys: ['评论'], run: () => { if (!this.hd?.showComments()) scrollWindowToElement(document.querySelector('#commentapp, bili-comments, .comment-container'), { offset: 80, smooth: true }); } },
       { id: 'w-listen-add', title: '加入聆听列表', cat: '操作', icon: ICONS.later, shortcut: 'Alt+Q', run: enqueue },
       { id: 'w-music', title: '听歌模式', cat: '操作', icon: LISTEN_ICON, keys: ['音乐', '歌词'], run: () => { void this.openMusic(); } },
+      ...(downloadBv ? [{ id: 'w-download', title: '下载这个视频', cat: '操作', icon: ICONS.arrowDown, keys: ['下载', 'download'], run: openDownload } as Command] : []),
       { id: 'w-later', title: '把这个视频加入稍后再看', cat: '操作', icon: ICONS.later, keys: ['稍后'], run: async () => { const bv = location.href.match(/BV\w+/)?.[0]; if (!bv) return; const r = await addWatchLater(bv); toast(this.app, r.msg, r.ok ? { label: '查看', run: () => later.open() } : undefined); } },
       { id: 'w-copy', title: '复制视频链接', cat: '操作', icon: ICONS.link, keys: ['分享'], run: () => navigator.clipboard.writeText(location.href.split('?')[0]).then(() => toast(this.app, '链接已复制')) },
     ] : playerCmds;
@@ -171,6 +182,7 @@ export class WatchSkin {
       tabs: [
         ...SITE_LINKS,
         ...(isWatch ? [{ title: '加入列表', icon: ICONS.later, run: enqueue }, { title: '听歌', icon: LISTEN_ICON, run: () => { void this.openMusic(); } }] : []),
+        ...(downloadBv ? [{ title: '下载', icon: ICONS.arrowDown, run: openDownload }] : []),
         'separator',
         { title: '收藏', icon: ICONS.fav, run: () => this.fav.open() },
         { title: '稍后', icon: ICONS.later, run: () => later.open() },
@@ -192,6 +204,7 @@ export class WatchSkin {
       { label: '看评论', en: 'Comments', run: () => { if (!this.hd?.showComments()) scrollWindowToElement(document.querySelector('#commentapp, bili-comments, .comment-container'), { offset: 80, smooth: true }); } },
       { label: '网页全屏', en: 'Web Fullscreen', run: () => click('.bpx-player-ctrl-web') },
       { label: '宽屏模式', en: 'Wide Mode', run: () => click('.bpx-player-ctrl-wide') },
+      ...(downloadBv ? [{ label: '下载视频', en: 'Download', run: openDownload }] : []),
       { label: 'HDR 增强', en: 'SDR → HDR', run: () => this.hdr?.toggle() },
       { label: '收藏夹', en: 'Favorites', run: () => this.fav.open() },
     ]) : null;
