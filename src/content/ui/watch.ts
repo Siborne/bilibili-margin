@@ -109,7 +109,7 @@ export class WatchSkin {
       if (!target) return;
       void chrome.runtime.sendMessage({ margin: 'open-download', ...target });
     };
-    if (isWatch && !downloadBridgeInstalled) {
+    if (isWatch && !downloadBridgeInstalled && chrome.runtime.onMessage?.addListener) {
       downloadBridgeInstalled = true;
       chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         if (message?.margin !== 'current-download-target') return;
