@@ -836,6 +836,7 @@ async function runTask(task: DownloadTask): Promise<DownloadStatus | 'canceled'>
   task.updatedAt = Date.now();
   await saveTask(task);
   paintActive(task);
+  await renderHistory();
   await installMediaRequestHeaders();
 
   let lastSaved = 0;
@@ -1157,10 +1158,11 @@ async function renderHistory(): Promise<void> {
     return b.updatedAt - a.updatedAt;
   });
   queueSummary.hidden = queuePool.length === 0;
+  const reorderHint = queued.length > 1 ? ' · 拖动左侧手柄调整顺序' : '';
   queueSummary.textContent = blockedHeadId
-    ? `队列已暂停：等待「${head?.title ?? '已暂停任务'}」继续下载${queued.length ? `，其后还有 ${queued.length} 项` : ''}`
+    ? `队列已暂停：等待「${head?.title ?? '已暂停任务'}」继续下载${queued.length ? `，其后还有 ${queued.length} 项` : ''}${reorderHint}`
     : queued.length
-      ? `队列中等待 ${queued.length} 项${activeTask ? ' · 正在下载当前任务' : ''}`
+      ? `队列中等待 ${queued.length} 项${activeTask ? ' · 正在下载当前任务' : ''}${reorderHint}`
       : queuePool.length ? `有 ${queuePool.length} 项需要处理` : '';
   const tasks = ordered.slice(0, queueLimit);
   if (!tasks.length) {

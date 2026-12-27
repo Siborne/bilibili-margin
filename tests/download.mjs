@@ -224,6 +224,7 @@ try {
   await page.locator('#pick-destination').click();
   await page.waitForFunction(() => document.querySelector('#destination-name')?.textContent === 'chosen-downloads');
   await page.locator('#start').click();
+  await page.waitForFunction(() => !document.querySelector('#history .task-row'), null, { timeout: 5_000 });
   await page.waitForFunction(() => document.querySelector('#active-status')?.textContent === '已完成', null, { timeout: 20_000 });
   const custom = await page.evaluate(async () => {
     const root = await navigator.storage.getDirectory();
