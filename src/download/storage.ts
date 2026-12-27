@@ -24,6 +24,7 @@ export interface DownloadTask {
   outputName: string;
   error: string;
   requiredOrigins?: string[];
+  queueOrder?: number;
   createdAt: number;
   updatedAt: number;
 }
@@ -76,6 +77,27 @@ export async function saveTasks(tasks: DownloadTask[]): Promise<void> {
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error ?? new Error('下载记录写入失败'));
     tx.onabort = () => reject(tx.error ?? new Error('下载记录事务已中止'));
+  });
+}
+
+export async function saveQueueOrders(updates: ReadonlyArray<{ id: string; queueOrder: number }>): Promise<void> {
+  if (!updates.length) return;
+  const db = await openDatabase();
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(DB_STORE, 'readwrite');
+    const store = tx.objectStore(DB_STORE);
+    for (const update of updates) {
+      const request = store.get(update.id);
+      request.onsuccess = () => {
+        const task = request.result as DownloadTask | undefined;
+        if (!task) return;
+        task.queueOrder = update.queueOrder;
+        store.put(task);
+      };
+    }
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error ?? new Error('下载顺序保存失败'));
+    tx.onabort = () => reject(tx.error ?? new Error('下载顺序保存已中止'));
   });
 }
 

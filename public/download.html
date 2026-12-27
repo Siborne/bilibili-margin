@@ -85,12 +85,16 @@
     <div class="section-head">
       <div>
         <p class="eyebrow">任务记录</p>
-        <h2>下载队列</h2>
+        <h2 id="history-title">下载队列</h2>
         <p id="queue-summary" class="queue-summary" hidden></p>
       </div>
-      <button id="clear-done" class="button quiet" type="button">清除已完成</button>
+      <button id="clear-done" class="button quiet" type="button" hidden>清除已完成</button>
     </div>
-    <div id="history" class="history"></div>
+    <div class="history-tabs" role="tablist" aria-label="任务记录视图">
+      <button id="history-queue-tab" class="history-tab" type="button" role="tab" aria-selected="true" aria-controls="history">下载队列 <b id="queue-count">0</b></button>
+      <button id="history-done-tab" class="history-tab" type="button" role="tab" aria-selected="false" aria-controls="history">已完成 <b id="done-count">0</b></button>
+    </div>
+    <div id="history" class="history" role="tabpanel" aria-labelledby="history-queue-tab"></div>
   </section>
 </main>
 <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>

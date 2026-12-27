@@ -22,6 +22,7 @@ import {
   listTasks,
   loadDownloadDirectory,
   removeTask,
+  saveQueueOrders,
   saveTask,
   saveTasks,
   saveDownloadDirectory,
@@ -29,7 +30,7 @@ import {
   type DownloadStatus,
   type DownloadTask,
 } from './storage';
-import { planEnqueue } from './queue';
+import { nextQueueOrder, pendingTasksInOrder, planEnqueue, planQueueReorder, queueRank } from './queue';
 
 const byId = <T extends HTMLElement>(id: string): T => {
   const node = document.getElementById(id);
@@ -63,6 +64,11 @@ const amount = byId<HTMLSpanElement>('amount');
 const pauseButton = byId<HTMLButtonElement>('pause');
 const cancelButton = byId<HTMLButtonElement>('cancel');
 const historyList = byId<HTMLElement>('history');
+const historyTitle = byId<HTMLHeadingElement>('history-title');
+const queueTab = byId<HTMLButtonElement>('history-queue-tab');
+const doneTab = byId<HTMLButtonElement>('history-done-tab');
+const queueCount = byId<HTMLElement>('queue-count');
+const doneCount = byId<HTMLElement>('done-count');
 const queueSummary = byId<HTMLParagraphElement>('queue-summary');
 const clearDone = byId<HTMLButtonElement>('clear-done');
 const toastNode = byId<HTMLElement>('toast');
@@ -84,7 +90,12 @@ let activeController: AbortController | null = null;
 let cancelRequested = false;
 let pumping = false;
 let submitting = false;
-let historyLimit = 50;
+let historyView: 'queue' | 'done' = 'queue';
+let queueLimit = 50;
+let doneLimit = 50;
+let dragTaskId = '';
+let dropRow: HTMLElement | null = null;
+let reorderBusy = false;
 let toastTimer = 0;
 let destinationDirectory: FileSystemDirectoryHandle | null = null;
 const mediaHeaderRuleId = 7202601;
@@ -910,9 +921,7 @@ async function pumpQueue(): Promise<void> {
 }
 
 function pendingHead(tasks: DownloadTask[]): DownloadTask | undefined {
-  return tasks
-    .filter((task) => task.status === 'queued' || task.status === 'paused')
-    .sort((a, b) => a.createdAt - b.createdAt)[0];
+  return pendingTasksInOrder(tasks)[0];
 }
 
 async function enqueueTasks(tasks: DownloadTask[]): Promise<{ added: number; revived: number } | null> {
@@ -927,6 +936,11 @@ async function enqueueTasks(tasks: DownloadTask[]): Promise<{ added: number; rev
     toast('下载队列最多保留 300 个等待任务，请先等待或移除一部分');
     return null;
   }
+  let nextOrder = nextQueueOrder(existing);
+  for (const task of plan.writes) {
+    if (task.queueOrder === undefined) task.queueOrder = nextOrder++;
+  }
+  historyView = 'queue';
   await saveTasks(plan.writes);
   await renderHistory();
   const messages: string[] = [];
@@ -949,6 +963,7 @@ async function queueExisting(task: DownloadTask): Promise<void> {
     return;
   }
   task.requiredOrigins = undefined;
+  if (task.queueOrder === undefined) task.queueOrder = nextQueueOrder(await listTasks());
   task.status = 'queued';
   task.error = '';
   task.phase = '等待继续下载';
@@ -958,66 +973,206 @@ async function queueExisting(task: DownloadTask): Promise<void> {
   void pumpQueue();
 }
 
+function clearQueueDrop(): void {
+  if (dropRow) dropRow.classList.remove('drop-before', 'drop-after');
+  dropRow = null;
+}
+
+function clearQueueDrag(): void {
+  clearQueueDrop();
+  dragTaskId = '';
+  historyList.querySelectorAll('.task-row.dragging').forEach((row) => row.classList.remove('dragging'));
+}
+
+async function moveQueuedTask(draggedId: string, targetId: string, after: boolean, focusAfter = false): Promise<boolean> {
+  if (reorderBusy) return false;
+  reorderBusy = true;
+  try {
+    const updates = planQueueReorder(await listTasks(), draggedId, targetId, after);
+    if (!updates) return false;
+    await saveQueueOrders(updates);
+    await renderHistory();
+    if (focusAfter) {
+      historyList.querySelector<HTMLButtonElement>(`[data-task-id="${CSS.escape(draggedId)}"] .drag-handle`)?.focus();
+    }
+    return true;
+  } catch {
+    toast('调整下载顺序失败，请重试');
+    return false;
+  } finally {
+    reorderBusy = false;
+  }
+}
+
+function createTaskRow(task: DownloadTask, queuedPosition?: number): HTMLElement {
+  const row = make('article', 'task-row');
+  row.dataset.taskId = task.id;
+  const copy = make('div');
+  const part = task.multipleParts ? `P${task.page} · ` : '';
+  const queuePosition = queuedPosition ? `队列 #${queuedPosition} · ` : '';
+  const mode = task.mode === 'audio' ? '仅音频' : task.mode === 'video' ? '仅视频画面（无声）' : task.mode === 'merged' ? '完整视频（画面 + 声音）' : '渐进 MP4';
+  copy.append(
+    make('h3', '', `${part}${task.title}`),
+    make('p', '', `${queuePosition}${statusText(task.status)} · ${mode} · ${formatWhen(task.updatedAt)}`),
+  );
+  if (task.error) copy.append(make('p', '', task.error));
+  const actions = make('div', 'task-row-actions');
+  if ((task.status === 'paused' || task.status === 'error') && !activeTask) {
+    const retry = make('button', 'button primary', task.status === 'paused' ? '继续下载' : '重试');
+    retry.type = 'button';
+    retry.addEventListener('click', () => { void queueExisting(task); });
+    actions.append(retry);
+  }
+  const label = task.status === 'queued' ? '移出队列' : task.status === 'completed' ? '移除记录' : task.status === 'paused' || task.status === 'error' ? '移除' : '取消';
+  const remove = make('button', 'button quiet', label);
+  remove.type = 'button';
+  remove.addEventListener('click', async () => {
+    await clearTaskDirectory(task.id).catch(() => {});
+    await removeTask(task.id);
+    await renderHistory();
+    void pumpQueue();
+  });
+  actions.append(remove);
+
+  if (task.status !== 'queued') {
+    row.append(copy, actions);
+    return row;
+  }
+
+  row.classList.add('has-drag');
+  const handle = make('button', 'drag-handle', '⋮⋮');
+  handle.type = 'button';
+  handle.draggable = true;
+  handle.title = '拖动调整下载顺序';
+  handle.setAttribute('aria-label', `调整「${task.title}」的下载顺序，可拖动或按上下方向键`);
+  handle.addEventListener('dragstart', (event) => {
+    dragTaskId = task.id;
+    if (event.dataTransfer) {
+      event.dataTransfer.effectAllowed = 'move';
+      event.dataTransfer.setData('text/plain', task.id);
+    }
+    window.setTimeout(() => {
+      if (dragTaskId === task.id) row.classList.add('dragging');
+    }, 0);
+  });
+  handle.addEventListener('dragend', clearQueueDrag);
+  handle.addEventListener('keydown', (event) => {
+    if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+    event.preventDefault();
+    const movingDown = event.key === 'ArrowDown';
+    void (async () => {
+      try {
+        const queued = pendingTasksInOrder(await listTasks()).filter((item) => item.status === 'queued');
+        const index = queued.findIndex((item) => item.id === task.id);
+        const neighbor = queued[index + (movingDown ? 1 : -1)];
+        if (neighbor) await moveQueuedTask(task.id, neighbor.id, movingDown, true);
+      } catch {
+        toast('调整下载顺序失败，请重试');
+      }
+    })();
+  });
+  row.addEventListener('dragover', (event) => {
+    if (!dragTaskId || dragTaskId === task.id) return;
+    event.preventDefault();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+    const rect = row.getBoundingClientRect();
+    const after = event.clientY > rect.top + rect.height / 2;
+    if (dropRow && dropRow !== row) clearQueueDrop();
+    dropRow = row;
+    row.classList.toggle('drop-before', !after);
+    row.classList.toggle('drop-after', after);
+  });
+  row.addEventListener('dragleave', (event) => {
+    const next = event.relatedTarget;
+    if (dropRow === row && (!(next instanceof Node) || !row.contains(next))) clearQueueDrop();
+  });
+  row.addEventListener('drop', (event) => {
+    event.preventDefault();
+    const source = dragTaskId || event.dataTransfer?.getData('text/plain') || '';
+    if (!source || source === task.id) {
+      clearQueueDrag();
+      return;
+    }
+    const rect = row.getBoundingClientRect();
+    const after = event.clientY > rect.top + rect.height / 2;
+    clearQueueDrag();
+    void moveQueuedTask(source, task.id, after);
+  });
+  row.append(handle, copy, actions);
+  return row;
+}
+
 async function renderHistory(): Promise<void> {
   const all = await listTasks();
-  const queued = all.filter((task) => task.status === 'queued').sort((a, b) => a.createdAt - b.createdAt);
-  const queuedOrder = new Map(queued.map((task, index) => [task.id, index + 1]));
   const activeId = activeTask?.id;
-  const head = pendingHead(all);
-  const blockedHeadId = head?.status === 'paused' ? head.id : undefined;
-  const priority = (task: DownloadTask): number => task.id === activeId ? 0 : task.id === blockedHeadId ? 1
-    : task.status === 'queued' ? 2 : task.status === 'paused' || task.status === 'error' ? 3 : 4;
-  const ordered = [...all].sort((a, b) => {
-    const order = priority(a) - priority(b);
-    if (order) return order;
-    if (a.status === 'queued' && b.status === 'queued') return a.createdAt - b.createdAt;
-    return b.updatedAt - a.updatedAt;
-  });
-  const tasks = ordered.slice(0, historyLimit);
-  const queuedCount = queued.length;
-  queueSummary.hidden = queuedCount === 0 && !blockedHeadId;
-  queueSummary.textContent = blockedHeadId
-    ? `队列已暂停：等待「${head?.title ?? '已暂停任务'}」继续下载${queuedCount ? `，其后还有 ${queuedCount} 项` : ''}`
-    : queuedCount ? `队列中等待 ${queuedCount} 项${activeTask ? ' · 正在下载当前任务' : ''}` : '';
+  const queuePool = all.filter((task) => task.status !== 'completed' && task.id !== activeId);
+  const completed = all.filter((task) => task.status === 'completed').sort((a, b) => b.updatedAt - a.updatedAt);
+  queueCount.textContent = String(queuePool.length);
+  doneCount.textContent = String(completed.length);
+  const showQueue = historyView === 'queue';
+  queueTab.setAttribute('aria-selected', String(showQueue));
+  doneTab.setAttribute('aria-selected', String(!showQueue));
+  queueTab.tabIndex = showQueue ? 0 : -1;
+  doneTab.tabIndex = showQueue ? -1 : 0;
+  historyTitle.textContent = showQueue ? '下载队列' : '已完成';
+  historyList.setAttribute('aria-labelledby', showQueue ? 'history-queue-tab' : 'history-done-tab');
+  clearDone.hidden = showQueue;
+  clearDone.disabled = completed.length === 0;
+  clearQueueDrop();
   historyList.replaceChildren();
-  if (!tasks.length) {
-    historyList.append(make('div', 'history-empty', '还没有下载任务。'));
+
+  if (!showQueue) {
+    queueSummary.hidden = true;
+    const tasks = completed.slice(0, doneLimit);
+    if (!tasks.length) {
+      historyList.append(make('div', 'history-empty', '还没有已完成记录。'));
+      return;
+    }
+    for (const task of tasks) historyList.append(createTaskRow(task));
+    if (completed.length > tasks.length) {
+      const more = make('button', 'button quiet history-more', `显示更多（剩余 ${completed.length - tasks.length} 项）`);
+      more.type = 'button';
+      more.addEventListener('click', () => {
+        doneLimit += 50;
+        void renderHistory();
+      });
+      historyList.append(more);
+    }
     return;
   }
-  for (const task of tasks) {
-    const row = make('article', 'task-row');
-    const copy = make('div');
-    const part = task.multipleParts ? `P${task.page} · ` : '';
-    const queuePosition = task.status === 'queued' ? `队列 #${queuedOrder.get(task.id) ?? ''} · ` : '';
-    copy.append(make('h3', '', `${part}${task.title}`), make('p', '', `${queuePosition}${statusText(task.status)} · ${task.mode === 'audio' ? '仅音频' : task.mode === 'video' ? '仅视频画面（无声）' : task.mode === 'merged' ? '完整视频（画面 + 声音）' : '渐进 MP4'} · ${formatWhen(task.updatedAt)}`));
-    if (task.error) copy.append(make('p', '', task.error));
-    const actions = make('div', 'task-row-actions');
-    if ((task.status === 'paused' || task.status === 'error') && !activeTask) {
-      const retry = make('button', 'button primary', task.status === 'paused' ? '继续下载' : '重试');
-      retry.type = 'button';
-      retry.addEventListener('click', () => { void queueExisting(task); });
-      actions.append(retry);
+
+  const queued = queuePool
+    .filter((task) => task.status === 'queued')
+    .sort((a, b) => queueRank(a) - queueRank(b) || a.createdAt - b.createdAt || a.id.localeCompare(b.id));
+  const queuedOrder = new Map(queued.map((task, index) => [task.id, index + 1]));
+  const head = pendingHead(all);
+  const blockedHeadId = head?.status === 'paused' ? head.id : undefined;
+  const priority = (task: DownloadTask): number => task.id === blockedHeadId ? 0 : task.status === 'queued' ? 1 : 2;
+  const ordered = [...queuePool].sort((a, b) => {
+    const order = priority(a) - priority(b);
+    if (order) return order;
+    if (a.status === 'queued' && b.status === 'queued') {
+      return queueRank(a) - queueRank(b) || a.createdAt - b.createdAt || a.id.localeCompare(b.id);
     }
-    if (task.id !== activeId) {
-      const label = task.status === 'queued' ? '移出队列' : task.status === 'completed' ? '移除记录' : task.status === 'paused' || task.status === 'error' ? '移除' : '取消';
-      const remove = make('button', 'button quiet', label);
-      remove.type = 'button';
-      remove.addEventListener('click', async () => {
-        await clearTaskDirectory(task.id).catch(() => {});
-        await removeTask(task.id);
-        await renderHistory();
-        void pumpQueue();
-      });
-      actions.append(remove);
-    }
-    row.append(copy, actions);
-    historyList.append(row);
+    return b.updatedAt - a.updatedAt;
+  });
+  queueSummary.hidden = queuePool.length === 0;
+  queueSummary.textContent = blockedHeadId
+    ? `队列已暂停：等待「${head?.title ?? '已暂停任务'}」继续下载${queued.length ? `，其后还有 ${queued.length} 项` : ''}`
+    : queued.length
+      ? `队列中等待 ${queued.length} 项${activeTask ? ' · 正在下载当前任务' : ''}`
+      : queuePool.length ? `有 ${queuePool.length} 项需要处理` : '';
+  const tasks = ordered.slice(0, queueLimit);
+  if (!tasks.length) {
+    historyList.append(make('div', 'history-empty', '当前没有待下载任务。'));
+    return;
   }
+  for (const task of tasks) historyList.append(createTaskRow(task, queuedOrder.get(task.id)));
   if (ordered.length > tasks.length) {
     const more = make('button', 'button quiet history-more', `显示更多（剩余 ${ordered.length - tasks.length} 项）`);
     more.type = 'button';
     more.addEventListener('click', () => {
-      historyLimit += 50;
+      queueLimit += 50;
       void renderHistory();
     });
     historyList.append(more);
@@ -1089,6 +1244,16 @@ pauseButton.addEventListener('click', () => {
 cancelButton.addEventListener('click', () => {
   cancelRequested = true;
   activeController?.abort();
+});
+queueTab.addEventListener('click', () => {
+  if (historyView === 'queue') return;
+  historyView = 'queue';
+  void renderHistory();
+});
+doneTab.addEventListener('click', () => {
+  if (historyView === 'done') return;
+  historyView = 'done';
+  void renderHistory();
 });
 clearDone.addEventListener('click', async () => {
   const tasks = await listTasks();

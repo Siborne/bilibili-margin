@@ -159,6 +159,20 @@ try {
   page.on('console', (message) => {
     if (message.type() === 'error' && !message.text().includes('status of 403')) errors.push(`console: ${message.text()}`);
   });
+  const showQueueView = async () => {
+    await page.locator('#history-queue-tab').click();
+    await page.waitForFunction(() => document.querySelector('#history-queue-tab')?.getAttribute('aria-selected') === 'true');
+  };
+  const showDoneView = async () => {
+    await page.locator('#history-done-tab').click();
+    await page.waitForFunction(() => document.querySelector('#history-done-tab')?.getAttribute('aria-selected') === 'true');
+  };
+  const clearCompleted = async () => {
+    await showDoneView();
+    await page.locator('#clear-done').click();
+    await page.waitForSelector('.history-empty');
+    await showQueueView();
+  };
   const initialVideoUrl = 'https://www.bilibili.com/video/BV1xx411c7mD';
   await page.goto(`chrome-extension://${extensionId}/download.html?url=${encodeURIComponent(initialVideoUrl)}`, { waitUntil: 'domcontentloaded' });
   await page.waitForSelector('#source:not([hidden])', { timeout: 15_000 });
@@ -233,12 +247,16 @@ try {
   if (customProbe.streams.map((stream) => stream.codec_type).sort().join(',') !== 'audio,video') {
     throw new Error(`自选文件夹中的输出文件不正确：${custom.name}`);
   }
+  await page.waitForFunction(() => document.querySelector('#done-count')?.textContent === '1');
+  if (await page.locator('#history .task-row').count()) throw new Error('已完成任务不应继续占据下载队列');
+  await showDoneView();
+  if (await page.locator('#history .task-row').count() !== 1) throw new Error('已完成视图没有展示完成任务');
+  if (await page.locator('#clear-done').isHidden()) throw new Error('已完成视图没有显示清除按钮');
   await page.evaluate(async () => {
     const root = await navigator.storage.getDirectory();
     await root.removeEntry('chosen-downloads', { recursive: true });
   });
-  await page.locator('#clear-done').click();
-  await page.waitForSelector('.history-empty');
+  await clearCompleted();
   await page.locator('#reset-destination').click();
   await page.waitForFunction(() => document.querySelector('#destination-name')?.textContent === '浏览器默认下载目录');
 
@@ -283,6 +301,8 @@ try {
     const kinds = probe.streams.map((stream) => stream.codec_type).sort().join(',');
     if (kinds !== 'audio,video' || !item.filename.endsWith('.mp4')) throw new Error(`输出文件不正确：${kinds} @ ${item.filename}`);
   }
+  await page.waitForFunction(() => document.querySelector('#done-count')?.textContent === '3');
+  if (await page.locator('#history .task-row').count()) throw new Error('多个已完成任务不应混入下载队列');
   if (errors.length) throw new Error(`下载中心发生页面错误：${errors.join('; ')}`);
   const leftover = await page.evaluate(async () => {
     try {
@@ -412,8 +432,7 @@ try {
     .filter((item) => item.state === 'complete').length !== 4) {
     throw new Error('链接重新提交失败任务后没有生成新的成品文件');
   }
-  await page.locator('#clear-done').click();
-  await page.waitForSelector('.history-empty');
+  await clearCompleted();
   await page.locator('#range-start').fill('2');
   await page.locator('#range-end').fill('1');
   await page.waitForFunction(() => document.querySelector('#start')?.disabled
@@ -457,8 +476,7 @@ try {
   if (downloadsAfterRange !== downloadsBeforeRange + 1) {
     throw new Error(`范围下载的文件数量不正确：${downloadsBeforeRange} → ${downloadsAfterRange}`);
   }
-  await page.locator('#clear-done').click();
-  await page.waitForSelector('.history-empty');
+  await clearCompleted();
   const downloadTabsBefore = context.pages().filter((item) => item.url().includes('/download.html'));
   const popupPage = await context.newPage();
   await popupPage.goto(`chrome-extension://${extensionId}/popup.html`, { waitUntil: 'domcontentloaded' });
@@ -522,7 +540,25 @@ try {
   if (!(await firstRow.locator('h3').textContent())?.includes('暂停队首任务')) throw new Error('暂停的阻塞队首没有置顶');
   if (!await firstRow.getByRole('button', { name: '继续下载' }).count()) throw new Error('置顶的暂停任务没有“继续下载”按钮');
   if (!await page.locator('.history-more').count()) throw new Error('历史任务超过一页时没有展开更多按钮');
-  await firstRow.getByRole('button', { name: '继续下载' }).click();
+  const rowByTitle = (title) => page.locator('#history .task-row').filter({
+    has: page.locator('h3', { hasText: new RegExp(`${title}$`) }),
+  });
+  await rowByTitle('等待任务2').locator('.drag-handle').dragTo(rowByTitle('等待任务1'), {
+    targetPosition: { x: 24, y: 5 },
+  });
+  await page.waitForFunction(() => {
+    const rows = [...document.querySelectorAll('#history .task-row')];
+    return rows[1]?.textContent?.includes('等待任务2') && rows[2]?.textContent?.includes('等待任务1');
+  });
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.waitForFunction(() => document.querySelector('#queue-summary')?.textContent?.includes('队列已暂停'), null, { timeout: 15_000 });
+  const persistedFirstRow = page.locator('#history .task-row').first();
+  const persistedRows = page.locator('#history .task-row');
+  if (!(await persistedRows.nth(1).locator('h3').textContent())?.includes('等待任务2')
+    || !(await persistedRows.nth(2).locator('h3').textContent())?.includes('等待任务1')) {
+    throw new Error('拖动后的下载顺序没有持久化');
+  }
+  await persistedFirstRow.getByRole('button', { name: '继续下载' }).click();
   await page.waitForSelector('#pause:not([hidden])', { timeout: 10_000 });
   await page.locator('#pause').click();
   await page.waitForFunction(() => document.querySelector('#active-status')?.textContent === '已暂停', null, { timeout: 15_000 });
@@ -612,7 +648,7 @@ try {
   } finally {
     await denialContext.close();
   }
-  console.log(`PASS download e2e: part ranges, failed retry, existing tab routing, custom folder, 3 downloads, paused head (${seeded})`);
+  console.log(`PASS download e2e: part ranges, failed retry, existing tab routing, queue tabs/drag reorder, custom folder, 3 downloads, paused head (${seeded})`);
 } catch (error) {
   failed = true;
   console.error(`FAIL download e2e: ${error instanceof Error ? error.stack || error.message : error}`);
