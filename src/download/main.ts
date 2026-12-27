@@ -9,6 +9,7 @@ import { buildDownload, type DownloadProgress } from './engine';
 import {
   defaultAudio,
   defaultQualityId,
+  downloadErrorMessage,
   formatBytes,
   formatDuration,
   outputFilename,
@@ -81,6 +82,18 @@ let historyLimit = 50;
 let toastTimer = 0;
 let destinationDirectory: FileSystemDirectoryHandle | null = null;
 const mediaHeaderRuleId = 7202601;
+const mediaDomains = ['bilivideo.com', 'bilivideo.cn', 'akamaized.net', 'szbdyd.com', 'ourdvsss.com', 'mountaintoys.cn'];
+const downloadPermissions: chrome.runtime.ManifestPermission[] = ['downloads', 'declarativeNetRequestWithHostAccess'];
+const downloadOrigins: string[] = [
+  'https://api.bilibili.com/*',
+  'https://*.bilivideo.com/*',
+  'https://*.bilivideo.cn/*',
+  'https://*.akamaized.net/*',
+  'https://*.szbdyd.com/*',
+  'https://*.ourdvsss.com/*',
+  'https://*.mountaintoys.cn/*',
+];
+let downloadPermissionReady = false;
 
 interface PermissionDirectoryHandle extends FileSystemDirectoryHandle {
   queryPermission(descriptor?: { mode?: 'read' | 'readwrite' }): Promise<PermissionState>;
@@ -119,7 +132,7 @@ async function installMediaRequestHeaders(): Promise<void> {
         },
         condition: {
           tabIds: [tab.id],
-          requestDomains: ['bilivideo.com', 'bilivideo.cn', 'biliapi.net', 'akamaized.net', 'szbdyd.com', 'mountaintoys.cn', 'ourdvsss.com', 'hdslb.com'],
+          requestDomains: mediaDomains,
           resourceTypes: ['xmlhttprequest', 'media', 'other'],
         },
       }],
@@ -132,6 +145,28 @@ async function installMediaRequestHeaders(): Promise<void> {
 function removeMediaRequestHeaders(): void {
   void chrome.declarativeNetRequest.updateSessionRules({ removeRuleIds: [mediaHeaderRuleId] }).catch(() => {});
 }
+
+async function hasDownloadPermissions(): Promise<boolean> {
+  try {
+    return await chrome.permissions.contains({ permissions: downloadPermissions, origins: downloadOrigins });
+  } catch {
+    return false;
+  }
+}
+
+async function ensureDownloadPermissions(): Promise<boolean> {
+  if (downloadPermissionReady) return true;
+  try {
+    const granted = await chrome.permissions.request({ permissions: downloadPermissions, origins: downloadOrigins });
+    downloadPermissionReady = granted;
+    if (granted) await installMediaRequestHeaders();
+    return granted;
+  } catch {
+    return false;
+  }
+}
+
+chrome.permissions.onRemoved.addListener(() => { downloadPermissionReady = false; });
 
 async function directoryPermission(handle: FileSystemDirectoryHandle, request = false): Promise<boolean> {
   const directory = handle as PermissionDirectoryHandle;
@@ -240,6 +275,30 @@ function updateEstimate(): void {
   const parts = bytes ? `预计约 ${formatBytes(bytes)}` : '文件大小将在下载开始后计算';
   const action = mode === 'merged' ? '无损封装为 MP4' : mode === 'audio' ? '音轨原样保存为 M4A' : mode === 'video' ? '只保存视频轨' : '直接保存渐进 MP4';
   estimate.textContent = `${count > 1 ? `${count} 个任务共 ` : ''}${parts} · ${action} · 不进行重新编码`;
+}
+
+async function hasStorageCapacity(taskCount: number): Promise<boolean> {
+  if (!currentFormats) return true;
+  const mode = modeSelect.value as DownloadMode;
+  const quality = selectedQuality();
+  const audio = defaultAudio(currentFormats.audios);
+  const media = mode === 'direct' ? currentFormats.progressive[0]?.size ?? 0 : quality?.stream.size ?? 0;
+  const perTask = (mode !== 'audio' ? media : 0) + (mode !== 'video' && mode !== 'direct' ? audio?.size ?? 0 : 0);
+  const needed = perTask * taskCount * 2;
+  if (!needed || !navigator.storage?.estimate) return true;
+  try {
+    const { quota = 0, usage = 0 } = await navigator.storage.estimate();
+    const available = Math.max(0, quota - usage);
+    if (quota > 0 && available < needed) {
+      const message = `本地临时存储空间不足：至少需要约 ${formatBytes(needed)}，当前可用约 ${formatBytes(available)}。请清理磁盘或移除未完成任务后重试。`;
+      toast(message, 5600);
+      setBoot(message, true);
+      return false;
+    }
+  } catch {
+    // 无法查询配额时交给写入阶段处理 QuotaExceededError。
+  }
+  return true;
 }
 
 function renderModes(): void {
@@ -601,7 +660,7 @@ async function runTask(task: DownloadTask): Promise<DownloadStatus | 'canceled'>
     }
     const aborted = error instanceof DOMException && error.name === 'AbortError';
     task.status = aborted ? 'paused' : 'error';
-    task.error = aborted ? '' : error instanceof Error ? error.message : String(error);
+    task.error = aborted ? '' : downloadErrorMessage(error);
     task.phase = aborted ? '已暂停，临时文件已保留，可继续下载' : `下载中断：${task.error}`;
     task.updatedAt = Date.now();
     paintActive(task);
@@ -679,6 +738,11 @@ async function queueExisting(task: DownloadTask): Promise<void> {
     toast('当前任务结束后会自动继续队列');
     return;
   }
+  if (!await ensureDownloadPermissions()) {
+    setBoot('未获得下载权限，无法继续下载。请点击“解析”并允许访问 B 站接口和媒体 CDN。', true);
+    toast('需要允许下载和访问 B 站媒体 CDN 才能继续下载', 4800);
+    return;
+  }
   task.status = 'queued';
   task.error = '';
   task.phase = '等待继续下载';
@@ -754,9 +818,22 @@ async function renderHistory(): Promise<void> {
   }
 }
 
-lookup.addEventListener('click', () => { void loadVideoFixed(input.value.trim()); });
+async function parseFromInput(): Promise<void> {
+  const value = input.value.trim();
+  if (!value) return;
+  if (!await ensureDownloadPermissions()) {
+    const message = '需要允许“下载”和访问 B 站接口、媒体 CDN 才能解析下载。请点击“解析”重新授权。';
+    setBoot(message, true);
+    toast('未授予下载权限，无法解析和下载', 4800);
+    return;
+  }
+  void pumpQueue();
+  await loadVideoFixed(value);
+}
+
+lookup.addEventListener('click', () => { void parseFromInput(); });
 input.addEventListener('keydown', (event) => {
-  if (event.key === 'Enter') void loadVideoFixed(input.value.trim());
+  if (event.key === 'Enter') void parseFromInput();
 });
 partSelect.addEventListener('change', () => { void loadForPart(Number(partSelect.value)); });
 allPartsInput.addEventListener('change', () => {
@@ -775,17 +852,23 @@ startButton.addEventListener('click', () => {
     return;
   }
   startButton.disabled = true;
-  void authorizeDestination()
-    .then(async (granted) => {
-      if (!granted) return;
+  void (async () => {
+    try {
+      if (!await ensureDownloadPermissions()) {
+        setBoot('未获得下载权限，无法加入队列。请点击“解析”或“加入下载队列”并允许访问 B 站接口和媒体 CDN。', true);
+        toast('未授予下载权限，无法开始下载', 4800);
+        return;
+      }
+      if (!await hasStorageCapacity(tasks.length)) return;
+      if (!await authorizeDestination()) return;
       if (await enqueueTasks(tasks)) {
         setBoot(tasks.length > 1 ? `已把 ${tasks.length} 个分 P 加入队列，可以继续解析下一个视频。` : '已加入队列，可以继续解析下一个视频或调整下载内容。');
       }
-    })
-    .finally(() => {
+    } finally {
       submitting = false;
       startButton.disabled = !currentFormats || (!currentFormats.qualities.length && !currentFormats.progressive.length);
-    });
+    }
+  })();
 });
 pauseButton.addEventListener('click', () => {
   activeController?.abort();
@@ -839,14 +922,15 @@ async function boot(): Promise<void> {
     setBoot('下载中心已在另一个标签页打开。请使用那个页面，或先关闭它再刷新这里。', true);
     return;
   }
-  await installMediaRequestHeaders();
+  downloadPermissionReady = await hasDownloadPermissions();
+  if (downloadPermissionReady) await installMediaRequestHeaders();
   window.addEventListener('pagehide', removeMediaRequestHeaders, { once: true });
   destinationDirectory = await loadDownloadDirectory();
   await refreshDestination();
   const params = new URLSearchParams(location.search);
   const supplied = params.get('bvid');
   const page = Number(params.get('p')) || undefined;
-  if (supplied) input.value = `https://www.bilibili.com/video/${supplied}`;
+  if (supplied) input.value = `https://www.bilibili.com/video/${supplied}${page && page > 1 ? `?p=${page}` : ''}`;
   try {
     const tasks = await listTasks();
     const interrupted = tasks.filter((task) => ['downloading', 'muxing', 'saving'].includes(task.status));
@@ -857,9 +941,13 @@ async function boot(): Promise<void> {
       return saveTask(task);
     }));
     await renderHistory();
-    void pumpQueue();
+    if (downloadPermissionReady) void pumpQueue();
   } catch (error) {
     toast(error instanceof Error ? error.message : '无法读取历史任务');
+  }
+  if (!downloadPermissionReady) {
+    if (supplied) setBoot('首次使用下载中心需要授权访问 B 站接口和媒体 CDN，请点击“解析”并允许权限。');
+    return;
   }
   if (supplied && bvidFromInput(supplied)) {
     await loadVideoFixed(supplied, page);

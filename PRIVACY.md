@@ -57,12 +57,17 @@ App 推荐流授权默认保存在后台可访问的 `chrome.storage.session` �
 ## 权限说明
 - `storage`：保存上面列出的设置。
 - `alarms`：更新提醒按设定周期唤醒后台查询版本号；提醒关闭时不创建定时任务。
-- `downloads`：把已经在本机合流的文件交给浏览器下载目录，并查询保存完成状态。
-- `unlimitedStorage`：允许长视频的无损合流和临时分轨超过普通网页的存储配额；临时文件在完成或取消后清理。
-- `declarativeNetRequestWithHostAccess`：只对当前下载中心标签页发往已声明 B 站媒体域名的请求设置 B 站 `Referer／Origin`，用于满足 CDN 防盗链校验；不拦截、读取或改写其他标签页和其他网站的请求。
+- `downloads`（可选）：首次在下载中心点击“解析”或“加入下载队列”时由用户授权，用于把已经在本机合流的文件交给浏览器下载目录并查询保存完成状态；不使用下载功能时不申请。
+- `declarativeNetRequestWithHostAccess`（可选）：与下列 B 站媒体主机权限一起在首次使用时申请，只对当前下载中心标签页发往这些域名的请求设置 B 站 `Referer／Origin`，用于满足 CDN 防盗链校验；不拦截、读取或改写其他标签页和其他网站的请求。下载中心关闭时会删除该会话规则。
 - 内容脚本只运行在 `*.bilibili.com` 页面。
 - `app.bilibili.com` 主机权限：实验功能「App 推荐流」需要从后台请求 B 站 App 推荐接口（该接口不允许网页跨域访问）；功能关闭时不发请求。
-- `api.bilibili.com` 与 B 站媒体 CDN 主机权限：只在下载中心解析当前视频并读取所选音视频轨，用于浏览器内合流和保存。
+- 下载中心可选主机权限（仅在用户首次使用下载功能时一并申请）：
+  - `https://api.bilibili.com/*`：读取视频信息、WBI 播放地址和分 P 列表。
+  - `https://*.bilivideo.com/*`、`https://*.bilivideo.cn/*`：B 站主 CDN 与 PCDN 节点，承载视频和音频分轨。
+  - `https://*.akamaized.net/*`：B 站给部分地区和线路返回的 Akamai CDN 节点（如 `upos-hz-mirrorakam.akamaized.net`），仅当播放地址实际指向该域时才用到。
+  - `https://*.szbdyd.com/*`、`https://*.ourdvsss.com/*`、`https://*.mountaintoys.cn/*`：B 站播放接口可能返回的备用 CDN／PCDN 节点。
+- 不申请 `unlimitedStorage`：下载中心只把分轨和成品作为临时数据写入 OPFS，默认配额通常足以容纳常见视频（临时峰值约为成品的 2 倍）；开始任务前会检查 `navigator.storage.estimate()`，空间不足时明确提示并拒绝入队，不再无提示地失败。
+- 封面图片 `*.hdslb.com` 仅作为页面图片显示，不需要扩展的跨域 fetch 主机权限，因此不申请。
 
 ## 保护范围与测试
 

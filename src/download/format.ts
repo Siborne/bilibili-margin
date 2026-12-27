@@ -297,3 +297,10 @@ export function formatDuration(seconds: number): string {
   const s = total % 60;
   return h ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}` : `${m}:${String(s).padStart(2, '0')}`;
 }
+
+export function downloadErrorMessage(error: unknown): string {
+  if (error instanceof DOMException && (error.name === 'QuotaExceededError' || error.name === 'NS_ERROR_DOM_QUOTA_REACHED')) {
+    return '本地临时存储空间不足，请清理磁盘或移除未完成任务后重试';
+  }
+  return error instanceof Error ? error.message : String(error);
+}
