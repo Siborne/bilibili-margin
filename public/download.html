@@ -42,15 +42,22 @@
       <h1 id="title"></h1>
       <p id="meta" class="muted"></p>
       <div class="fields">
-        <label>分 P<select id="part"></select></label>
+        <label>当前分 P<select id="part"></select></label>
         <label>画质<select id="quality"></select></label>
         <label>保存内容<select id="mode"></select></label>
       </div>
+      <div id="part-range-row" class="part-range" hidden>
+        <div class="part-range-copy">
+          <span>下载范围</span>
+          <small id="range-summary"></small>
+        </div>
+        <div class="range-fields">
+          <label>起始 P<input id="range-start" type="number" min="1" step="1" inputmode="numeric" aria-describedby="start-hint"></label>
+          <span class="range-separator">至</span>
+          <label>终止 P<input id="range-end" type="number" min="1" step="1" inputmode="numeric" aria-describedby="start-hint"></label>
+        </div>
+      </div>
       <p id="estimate" class="estimate"></p>
-      <label id="all-parts-row" class="all-parts" hidden>
-        <input id="all-parts" type="checkbox">
-        <span>下载全部分 P（<b id="part-count">1</b> 项）</span>
-      </label>
       <div class="actions">
         <button id="start" class="button primary" type="button">加入下载队列</button>
         <span id="start-hint" class="muted"></span>

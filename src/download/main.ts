@@ -48,9 +48,10 @@ const partSelect = byId<HTMLSelectElement>('part');
 const qualitySelect = byId<HTMLSelectElement>('quality');
 const modeSelect = byId<HTMLSelectElement>('mode');
 const estimate = byId<HTMLParagraphElement>('estimate');
-const allPartsInput = byId<HTMLInputElement>('all-parts');
-const allPartsRow = byId<HTMLLabelElement>('all-parts-row');
-const partCount = byId<HTMLElement>('part-count');
+const partRangeRow = byId<HTMLElement>('part-range-row');
+const rangeStartInput = byId<HTMLInputElement>('range-start');
+const rangeEndInput = byId<HTMLInputElement>('range-end');
+const rangeSummary = byId<HTMLElement>('range-summary');
 const startButton = byId<HTMLButtonElement>('start');
 const startHint = byId<HTMLSpanElement>('start-hint');
 const active = byId<HTMLElement>('active');
@@ -275,6 +276,33 @@ function selectedQuality(): QualityOption | null {
   return currentFormats?.qualities.find((quality) => quality.id === Number(qualitySelect.value)) ?? null;
 }
 
+interface PartRange {
+  start: number;
+  end: number;
+  parts: VideoInfo['pages'];
+}
+
+function selectedPartRange(): PartRange | null {
+  if (!currentInfo) return null;
+  if (currentInfo.pages.length < 2) {
+    const part = currentInfo.pages.find((item) => item.cid === currentCid) ?? currentInfo.pages[0];
+    return part ? { start: part.page, end: part.page, parts: [part] } : null;
+  }
+  const start = Number(rangeStartInput.value);
+  const end = Number(rangeEndInput.value);
+  if (!Number.isInteger(start) || !Number.isInteger(end) || start < 1 || end < 1
+    || start > currentInfo.pages.length || end > currentInfo.pages.length || start > end) return null;
+  const parts = currentInfo.pages
+    .filter((part) => part.page >= start && part.page <= end)
+    .sort((a, b) => a.page - b.page);
+  return parts.length ? { start, end, parts } : null;
+}
+
+function updateStartAvailability(): void {
+  const playable = !!currentFormats && (currentFormats.qualities.length > 0 || currentFormats.progressive.length > 0);
+  startButton.disabled = submitting || !playable || !selectedPartRange();
+}
+
 function syncPartLocation(info: VideoInfo, cid: number): void {
   const part = info.pages.find((item) => item.cid === cid) ?? info.pages[0];
   const page = part?.page ?? 1;
@@ -312,6 +340,7 @@ async function openVideoTabUrl(): Promise<string | null> {
 }
 
 function updateQueueHint(): void {
+  startHint.classList.remove('error');
   if (!currentFormats) {
     startHint.textContent = '';
     return;
@@ -320,20 +349,76 @@ function updateQueueHint(): void {
     startHint.textContent = '播放接口没有返回可下载媒体';
     return;
   }
-  const count = allPartsInput.checked && currentInfo ? currentInfo.pages.length : 1;
-  startHint.textContent = count > 1 ? `将连续加入 ${count} 个分 P 到下载队列` : '加入后可继续解析其他视频，队列会按顺序下载';
+  const range = selectedPartRange();
+  if (!range) {
+    startHint.textContent = '请填写有效的起始 P 和终止 P';
+    startHint.classList.add('error');
+    return;
+  }
+  if (currentInfo && currentInfo.pages.length > 1) {
+    startHint.textContent = range.parts.length > 1
+      ? `将加入 P${range.start}–P${range.end}，共 ${range.parts.length} 个分 P`
+      : `仅加入 P${range.start} 到下载队列`;
+    return;
+  }
+  startHint.textContent = '加入后可继续解析其他视频，队列会按顺序下载';
 }
 
 function updateEstimate(): void {
   if (!currentInfo || !currentFormats) return;
+  const range = selectedPartRange();
+  if (!range) {
+    estimate.textContent = '请填写有效的下载范围';
+    return;
+  }
   const quality = selectedQuality();
   const audio = defaultAudio(currentFormats.audios);
   const mode = modeSelect.value;
-  const count = allPartsInput.checked ? currentInfo.pages.length : 1;
+  const count = range.parts.length;
   const bytes = (mode !== 'audio' ? quality?.stream.size ?? 0 : 0) + (mode !== 'video' ? audio?.size ?? 0 : 0);
-  const parts = bytes ? `预计约 ${formatBytes(bytes)}` : '文件大小将在下载开始后计算';
+  const parts = bytes ? `预计约 ${formatBytes(bytes * count)}` : '文件大小将在下载开始后计算';
   const action = mode === 'merged' ? '无损封装为 MP4' : mode === 'audio' ? '音轨原样保存为 M4A' : mode === 'video' ? '只保存视频轨' : '直接保存渐进 MP4';
   estimate.textContent = `${count > 1 ? `${count} 个任务共 ` : ''}${parts} · ${action} · 不进行重新编码`;
+}
+
+function updateRangeState(): void {
+  const total = currentInfo?.pages.length ?? 0;
+  const multi = total > 1;
+  partRangeRow.hidden = !multi;
+  rangeStartInput.max = String(Math.max(1, total));
+  rangeEndInput.max = String(Math.max(1, total));
+  const range = selectedPartRange();
+  const invalid = multi && !range;
+  if (invalid) {
+    rangeStartInput.setAttribute('aria-invalid', 'true');
+    rangeEndInput.setAttribute('aria-invalid', 'true');
+    rangeSummary.textContent = `请输入 1–${total}，且起始 P 不大于终止 P`;
+  } else {
+    rangeStartInput.removeAttribute('aria-invalid');
+    rangeEndInput.removeAttribute('aria-invalid');
+    if (multi && range) {
+      rangeSummary.textContent = range.start === 1 && range.end === total && range.parts.length === total
+        ? `整个合集：P1–P${total}，共 ${total} 项`
+        : range.start === range.end
+          ? `仅下载 P${range.start}`
+          : `下载 P${range.start}–P${range.end}，共 ${range.parts.length} 项`;
+    }
+  }
+  updateEstimate();
+  updateQueueHint();
+  updateStartAvailability();
+}
+
+function normalizeRangeInputs(): void {
+  if (!currentInfo || currentInfo.pages.length < 2) return;
+  const total = currentInfo.pages.length;
+  const startRaw = rangeStartInput.value.trim();
+  const endRaw = rangeEndInput.value.trim();
+  const start = Number(startRaw);
+  const end = Number(endRaw);
+  rangeStartInput.value = String(!startRaw || !Number.isInteger(start) ? 1 : Math.max(1, Math.min(total, start)));
+  rangeEndInput.value = String(!endRaw || !Number.isInteger(end) ? total : Math.max(1, Math.min(total, end)));
+  updateRangeState();
 }
 
 async function hasStorageCapacity(taskCount: number): Promise<boolean> {
@@ -378,7 +463,6 @@ function renderModes(): void {
     modeSelect.append(option);
   }
   if (options.some((item) => item.value === previous)) modeSelect.value = previous;
-  updateEstimate();
 }
 
 function renderFormats(formats: MediaFormats): void {
@@ -398,8 +482,7 @@ function renderFormats(formats: MediaFormats): void {
   }
   qualitySelect.disabled = !formats.qualities.length;
   renderModes();
-  startButton.disabled = !formats.qualities.length && !formats.progressive.length;
-  updateQueueHint();
+  updateRangeState();
 }
 
 function renderSource(info: VideoInfo, formats: MediaFormats): void {
@@ -418,9 +501,13 @@ function renderSource(info: VideoInfo, formats: MediaFormats): void {
   }
   partSelect.value = String(currentCid || info.cid);
   partSelect.disabled = info.pages.length < 2;
-  allPartsInput.checked = false;
-  allPartsRow.hidden = info.pages.length < 2;
-  partCount.textContent = String(info.pages.length);
+  const total = Math.max(1, info.pages.length);
+  rangeStartInput.max = String(total);
+  rangeEndInput.max = String(total);
+  rangeStartInput.value = '1';
+  rangeEndInput.value = String(total);
+  rangeStartInput.removeAttribute('aria-invalid');
+  rangeEndInput.removeAttribute('aria-invalid');
   renderFormats(formats);
 }
 
@@ -547,9 +634,9 @@ function newTasks(): DownloadTask[] {
   const quality = selectedQuality();
   const audio = defaultAudio(currentFormats.audios);
   const now = Date.now();
-  const parts = allPartsInput.checked
-    ? currentInfo.pages
-    : currentInfo.pages.filter((part) => part.cid === currentCid);
+  const range = selectedPartRange();
+  if (!range) return [];
+  const parts = range.parts;
   return parts.map((part, index): DownloadTask => {
     const task: DownloadTask = {
       id: crypto.randomUUID(),
@@ -956,11 +1043,10 @@ input.addEventListener('keydown', (event) => {
 });
 routeNoticeClose.addEventListener('click', hideRouteNotice);
 partSelect.addEventListener('change', () => { void loadForPart(Number(partSelect.value)); });
-allPartsInput.addEventListener('change', () => {
-  partSelect.disabled = allPartsInput.checked || !currentInfo || currentInfo.pages.length < 2;
-  updateEstimate();
-  updateQueueHint();
-});
+rangeStartInput.addEventListener('input', updateRangeState);
+rangeEndInput.addEventListener('input', updateRangeState);
+rangeStartInput.addEventListener('change', normalizeRangeInputs);
+rangeEndInput.addEventListener('change', normalizeRangeInputs);
 qualitySelect.addEventListener('change', updateEstimate);
 modeSelect.addEventListener('change', updateEstimate);
 startButton.addEventListener('click', () => {
@@ -991,7 +1077,7 @@ startButton.addEventListener('click', () => {
       }
     } finally {
       submitting = false;
-      startButton.disabled = !currentFormats || (!currentFormats.qualities.length && !currentFormats.progressive.length);
+      updateStartAvailability();
     }
   })();
 });

@@ -167,6 +167,13 @@ try {
   const title = await page.locator('#title').textContent();
   const quality = await page.locator('#quality option').first().textContent();
   if (title !== '下载测试视频' || !quality?.includes('1080P')) throw new Error(`解析结果不正确：${title} / ${quality}`);
+  if (!await page.locator('#part-range-row').isVisible()) throw new Error('多 P 视频没有显示下载范围');
+  if (await page.locator('#range-start').inputValue() !== '1' || await page.locator('#range-end').inputValue() !== '2') {
+    throw new Error('多 P 视频的默认下载范围不是整个范围');
+  }
+  if (!(await page.locator('#range-summary').textContent())?.includes('整个合集')) {
+    throw new Error('默认下载范围没有标明整个合集');
+  }
   const rules = await page.evaluate(async () => chrome.declarativeNetRequest.getSessionRules());
   if (!rules.some((rule) => rule.action.requestHeaders?.some((header) => header.header.toLowerCase() === 'referer' && header.value === 'https://www.bilibili.com/'))) {
     throw new Error('下载中心没有安装媒体请求头规则');
@@ -194,6 +201,11 @@ try {
   await second.waitForFunction(() => document.querySelector('#boot-status')?.textContent?.includes('另一个标签页'));
   await second.close();
   await page.locator('#mode').selectOption('merged');
+  await page.locator('#range-start').fill('2');
+  await page.locator('#range-end').fill('2');
+  if (!(await page.locator('#range-summary').textContent())?.includes('仅下载 P2')) {
+    throw new Error('下载范围没有收窄为单个分 P');
+  }
 
   await page.locator('#pick-destination').click();
   await page.waitForFunction(() => document.querySelector('#destination-name')?.textContent === 'chosen-downloads');
@@ -230,7 +242,8 @@ try {
   await page.locator('#reset-destination').click();
   await page.waitForFunction(() => document.querySelector('#destination-name')?.textContent === '浏览器默认下载目录');
 
-  await page.locator('#all-parts').check();
+  await page.locator('#range-start').fill('1');
+  await page.locator('#range-end').fill('2');
   await page.evaluate(() => {
     const button = document.querySelector('#start');
     button.click();
@@ -240,6 +253,7 @@ try {
   await page.locator('#lookup').click();
   await page.waitForFunction(() => document.querySelector('#title')?.textContent === '队列第二个视频');
   await page.waitForFunction(() => !document.querySelector('#start')?.disabled);
+  if (await page.locator('#part-range-row').isVisible()) throw new Error('单 P 视频不应显示下载范围');
   await page.locator('#start').click();
   let downloads = [];
   let queueError = null;
@@ -336,6 +350,8 @@ try {
     && document.querySelector('#part')?.value === '100');
   await page.waitForFunction(() => !document.querySelector('#start')?.disabled);
   await page.locator('#mode').selectOption('merged');
+  await page.locator('#range-start').fill('1');
+  await page.locator('#range-end').fill('1');
   await page.locator('#start').click();
   let revived;
   const retryDeadline = Date.now() + 20_000;
@@ -395,6 +411,51 @@ try {
   if ((await page.evaluate(async () => chrome.downloads.search({})))
     .filter((item) => item.state === 'complete').length !== 4) {
     throw new Error('链接重新提交失败任务后没有生成新的成品文件');
+  }
+  await page.locator('#clear-done').click();
+  await page.waitForSelector('.history-empty');
+  await page.locator('#range-start').fill('2');
+  await page.locator('#range-end').fill('1');
+  await page.waitForFunction(() => document.querySelector('#start')?.disabled
+    && document.querySelector('#start-hint')?.textContent?.includes('有效的起始 P'));
+  if (!(await page.locator('#range-summary').textContent())?.includes('起始 P 不大于终止 P')) {
+    throw new Error('无效下载范围没有显示校验错误');
+  }
+  await page.locator('#range-end').fill('2');
+  await page.waitForFunction(() => !document.querySelector('#start')?.disabled);
+  if (!(await page.locator('#range-summary').textContent())?.includes('仅下载 P2')) {
+    throw new Error('范围校验恢复后没有更新下载范围');
+  }
+  const downloadsBeforeRange = (await page.evaluate(async () => chrome.downloads.search({})))
+    .filter((item) => item.state === 'complete').length;
+  await page.locator('#start').click();
+  let rangeTasks = [];
+  const rangeDeadline = Date.now() + 20_000;
+  while (Date.now() < rangeDeadline) {
+    rangeTasks = await page.evaluate(async () => {
+      const db = await new Promise((resolve, reject) => {
+        const request = indexedDB.open('margin-downloads', 1);
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      const tasks = await new Promise((resolve, reject) => {
+        const request = db.transaction('tasks', 'readonly').objectStore('tasks').getAll();
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      db.close();
+      return tasks;
+    });
+    if (rangeTasks.some((item) => item.status === 'completed')) break;
+    await page.waitForTimeout(250);
+  }
+  if (rangeTasks.length !== 1 || rangeTasks[0].page !== 2 || rangeTasks[0].status !== 'completed') {
+    throw new Error(`范围下载生成了错误的任务集合：${JSON.stringify(rangeTasks)}`);
+  }
+  const downloadsAfterRange = (await page.evaluate(async () => chrome.downloads.search({})))
+    .filter((item) => item.state === 'complete').length;
+  if (downloadsAfterRange !== downloadsBeforeRange + 1) {
+    throw new Error(`范围下载的文件数量不正确：${downloadsBeforeRange} → ${downloadsAfterRange}`);
   }
   await page.locator('#clear-done').click();
   await page.waitForSelector('.history-empty');
@@ -551,7 +612,7 @@ try {
   } finally {
     await denialContext.close();
   }
-  console.log(`PASS download e2e: part sync, failed retry, existing tab routing, custom folder, 3 downloads, paused head (${seeded})`);
+  console.log(`PASS download e2e: part ranges, failed retry, existing tab routing, custom folder, 3 downloads, paused head (${seeded})`);
 } catch (error) {
   failed = true;
   console.error(`FAIL download e2e: ${error instanceof Error ? error.stack || error.message : error}`);
