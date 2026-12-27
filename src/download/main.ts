@@ -2,6 +2,7 @@ import {
   bvidFromInput,
   getPlayFormats,
   getVideoInfo,
+  pageFromInput,
   type VideoInfo,
 } from './bili';
 import { buildDownload, type DownloadProgress } from './engine';
@@ -21,6 +22,7 @@ import {
   loadDownloadDirectory,
   removeTask,
   saveTask,
+  saveTasks,
   saveDownloadDirectory,
   type DownloadMode,
   type DownloadStatus,
@@ -74,6 +76,8 @@ let activeTask: DownloadTask | null = null;
 let activeController: AbortController | null = null;
 let cancelRequested = false;
 let pumping = false;
+let submitting = false;
+let historyLimit = 50;
 let toastTimer = 0;
 let destinationDirectory: FileSystemDirectoryHandle | null = null;
 const mediaHeaderRuleId = 7202601;
@@ -206,6 +210,13 @@ function selectedQuality(): QualityOption | null {
   return currentFormats?.qualities.find((quality) => quality.id === Number(qualitySelect.value)) ?? null;
 }
 
+function syncPartLocation(info: VideoInfo, cid: number): void {
+  const part = info.pages.find((item) => item.cid === cid) ?? info.pages[0];
+  const page = part?.page ?? 1;
+  input.value = `https://www.bilibili.com/video/${info.bvid}${page > 1 ? `?p=${page}` : ''}`;
+  window.history.replaceState(null, '', `?bvid=${info.bvid}${page > 1 ? `&p=${page}` : ''}`);
+}
+
 function updateQueueHint(): void {
   if (!currentFormats) {
     startHint.textContent = '';
@@ -306,7 +317,9 @@ async function loadForPart(cid: number): Promise<void> {
     const formats = await getPlayFormats(currentInfo.bvid, cid, controller.signal);
     if (controller.signal.aborted) return;
     currentCid = cid;
+    partSelect.value = String(cid);
     renderFormats(formats);
+    syncPartLocation(currentInfo, cid);
     setBoot('解析完成，选择分 P 与保存内容后即可加入队列。');
   } catch (error) {
     if (controller.signal.aborted) return;
@@ -324,15 +337,15 @@ async function loadVideoFixed(value: string, pageNumber?: number): Promise<void>
   startButton.disabled = true;
   setBoot('正在读取视频信息与可用画质…');
   try {
+    const requestedPage = pageNumber ?? pageFromInput(value);
     const view = await getVideoInfo(value, controller.signal);
     if (controller.signal.aborted) return;
-    const selectedCid = view.pages.find((part) => part.page === pageNumber)?.cid ?? view.cid;
+    const selectedCid = view.pages.find((part) => part.page === requestedPage)?.cid ?? view.cid;
     const formats = await getPlayFormats(view.bvid, selectedCid, controller.signal);
     if (controller.signal.aborted) return;
     currentCid = selectedCid;
-    input.value = `https://www.bilibili.com/video/${view.bvid}${pageNumber && pageNumber > 1 ? `?p=${pageNumber}` : ''}`;
-    window.history.replaceState(null, '', `?bvid=${view.bvid}${pageNumber ? `&p=${pageNumber}` : ''}`);
     renderSource(view, formats);
+    syncPartLocation(view, selectedCid);
     setBoot('解析完成，选择画质和分 P 后即可加入队列。');
   } catch (error) {
     if (controller.signal.aborted) return;
@@ -612,8 +625,7 @@ async function pumpQueue(): Promise<void> {
   pumping = true;
   try {
     while (!activeTask) {
-      const ordered = (await listTasks()).sort((a, b) => a.createdAt - b.createdAt);
-      const next = ordered.find((task) => task.status === 'queued' || task.status === 'paused');
+      const next = pendingHead(await listTasks());
       if (!next || next.status !== 'queued') break;
       const result = await runTask(next);
       if (result === 'paused') break;
@@ -624,17 +636,42 @@ async function pumpQueue(): Promise<void> {
   }
 }
 
-async function enqueueTasks(tasks: DownloadTask[]): Promise<void> {
-  if (!tasks.length) return;
+function pendingHead(tasks: DownloadTask[]): DownloadTask | undefined {
+  return tasks
+    .filter((task) => task.status === 'queued' || task.status === 'paused')
+    .sort((a, b) => a.createdAt - b.createdAt)[0];
+}
+
+function taskIdentity(task: Pick<DownloadTask, 'bvid' | 'cid' | 'mode' | 'qualityId'>): string {
+  return `${task.bvid}|${task.cid}|${task.mode}|${task.qualityId}`;
+}
+
+async function enqueueTasks(tasks: DownloadTask[]): Promise<boolean> {
+  if (!tasks.length) return false;
   const existing = await listTasks();
-  if (existing.filter((task) => task.status === 'queued').length + tasks.length > 300) {
-    toast('下载队列最多保留 300 个等待任务，请先等待或移除一部分');
-    return;
+  const pending = new Set(existing.filter((task) => task.status !== 'completed').map(taskIdentity));
+  const fresh: DownloadTask[] = [];
+  for (const task of tasks) {
+    const key = taskIdentity(task);
+    if (pending.has(key)) continue;
+    pending.add(key);
+    fresh.push(task);
   }
-  await Promise.all(tasks.map(saveTask));
+  const skipped = tasks.length - fresh.length;
+  if (!fresh.length) {
+    toast('相同分 P、画质和保存内容的未完成任务已在队列中');
+    return false;
+  }
+  if (existing.filter((task) => task.status === 'queued').length + fresh.length > 300) {
+    toast('下载队列最多保留 300 个等待任务，请先等待或移除一部分');
+    return false;
+  }
+  await saveTasks(fresh);
   await renderHistory();
-  toast(tasks.length > 1 ? `已加入下载队列：${tasks.length} 个分 P` : '已加入下载队列');
+  const suffix = skipped ? `（已跳过 ${skipped} 项重复任务）` : '';
+  toast((fresh.length > 1 ? `已加入下载队列：${fresh.length} 个分 P` : '已加入下载队列') + suffix);
   void pumpQueue();
+  return true;
 }
 
 async function queueExisting(task: DownloadTask): Promise<void> {
@@ -656,16 +693,22 @@ async function renderHistory(): Promise<void> {
   const queued = all.filter((task) => task.status === 'queued').sort((a, b) => a.createdAt - b.createdAt);
   const queuedOrder = new Map(queued.map((task, index) => [task.id, index + 1]));
   const activeId = activeTask?.id;
-  const priority = (task: DownloadTask): number => task.id === activeId ? 0 : task.status === 'queued' ? 1 : task.status === 'paused' || task.status === 'error' ? 2 : 3;
-  const tasks = [...all].sort((a, b) => {
+  const head = pendingHead(all);
+  const blockedHeadId = head?.status === 'paused' ? head.id : undefined;
+  const priority = (task: DownloadTask): number => task.id === activeId ? 0 : task.id === blockedHeadId ? 1
+    : task.status === 'queued' ? 2 : task.status === 'paused' || task.status === 'error' ? 3 : 4;
+  const ordered = [...all].sort((a, b) => {
     const order = priority(a) - priority(b);
     if (order) return order;
     if (a.status === 'queued' && b.status === 'queued') return a.createdAt - b.createdAt;
     return b.updatedAt - a.updatedAt;
-  }).slice(0, 100);
+  });
+  const tasks = ordered.slice(0, historyLimit);
   const queuedCount = queued.length;
-  queueSummary.hidden = queuedCount === 0;
-  queueSummary.textContent = queuedCount ? `队列中等待 ${queuedCount} 项${activeTask ? ' · 正在下载当前任务' : ''}` : '';
+  queueSummary.hidden = queuedCount === 0 && !blockedHeadId;
+  queueSummary.textContent = blockedHeadId
+    ? `队列已暂停：等待「${head?.title ?? '已暂停任务'}」继续下载${queuedCount ? `，其后还有 ${queuedCount} 项` : ''}`
+    : queuedCount ? `队列中等待 ${queuedCount} 项${activeTask ? ' · 正在下载当前任务' : ''}` : '';
   historyList.replaceChildren();
   if (!tasks.length) {
     historyList.append(make('div', 'history-empty', '还没有下载任务。'));
@@ -700,6 +743,15 @@ async function renderHistory(): Promise<void> {
     row.append(copy, actions);
     historyList.append(row);
   }
+  if (ordered.length > tasks.length) {
+    const more = make('button', 'button quiet history-more', `显示更多（剩余 ${ordered.length - tasks.length} 项）`);
+    more.type = 'button';
+    more.addEventListener('click', () => {
+      historyLimit += 50;
+      void renderHistory();
+    });
+    historyList.append(more);
+  }
 }
 
 lookup.addEventListener('click', () => { void loadVideoFixed(input.value.trim()); });
@@ -715,13 +767,25 @@ allPartsInput.addEventListener('change', () => {
 qualitySelect.addEventListener('change', updateEstimate);
 modeSelect.addEventListener('change', updateEstimate);
 startButton.addEventListener('click', () => {
+  if (submitting) return;
+  submitting = true;
   const tasks = newTasks();
-  if (!tasks.length) return;
-  void authorizeDestination().then(async (granted) => {
-    if (!granted) return;
-    await enqueueTasks(tasks);
-    setBoot(tasks.length > 1 ? `已把 ${tasks.length} 个分 P 加入队列，可以继续解析下一个视频。` : '已加入队列，可以继续解析下一个视频或调整下载内容。');
-  });
+  if (!tasks.length) {
+    submitting = false;
+    return;
+  }
+  startButton.disabled = true;
+  void authorizeDestination()
+    .then(async (granted) => {
+      if (!granted) return;
+      if (await enqueueTasks(tasks)) {
+        setBoot(tasks.length > 1 ? `已把 ${tasks.length} 个分 P 加入队列，可以继续解析下一个视频。` : '已加入队列，可以继续解析下一个视频或调整下载内容。');
+      }
+    })
+    .finally(() => {
+      submitting = false;
+      startButton.disabled = !currentFormats || (!currentFormats.qualities.length && !currentFormats.progressive.length);
+    });
 });
 pauseButton.addEventListener('click', () => {
   activeController?.abort();

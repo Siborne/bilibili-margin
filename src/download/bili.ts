@@ -86,6 +86,12 @@ export function bvidFromInput(value: string): string | null {
   return match ? match[1].replace(/^bv/i, 'BV') : null;
 }
 
+export function pageFromInput(value: string): number | undefined {
+  const match = /[?&]p=(\d+)/i.exec(value);
+  const page = match ? Number(match[1]) : NaN;
+  return Number.isInteger(page) && page > 0 ? page : undefined;
+}
+
 export async function getVideoInfo(value: string, signal?: AbortSignal): Promise<VideoInfo> {
   const bvid = bvidFromInput(value);
   if (!bvid) throw new Error('没有识别到 BV 号，请从普通视频播放页打开');
@@ -137,7 +143,13 @@ export async function getPlayFormats(bvid: string, cid: number, signal?: AbortSi
 
 export async function resolveMedia(value: string, cid?: number, signal?: AbortSignal): Promise<ResolvedMedia> {
   const info = await getVideoInfo(value, signal);
-  const selectedCid = cid && info.pages.some((page) => page.cid === cid) ? cid : info.cid;
+  let selectedCid = info.cid;
+  if (cid) {
+    if (!info.pages.some((page) => page.cid === cid)) {
+      throw new Error('原分 P 已不存在，请在下载中心重新选择分 P 后重试');
+    }
+    selectedCid = cid;
+  }
   const formats = await getPlayFormats(info.bvid, selectedCid, signal);
   return { info, cid: selectedCid, formats };
 }

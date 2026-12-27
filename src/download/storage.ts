@@ -65,6 +65,19 @@ export async function saveTask(task: DownloadTask): Promise<void> {
   await transaction('readwrite', (store) => store.put(task));
 }
 
+export async function saveTasks(tasks: DownloadTask[]): Promise<void> {
+  if (!tasks.length) return;
+  const db = await openDatabase();
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(DB_STORE, 'readwrite');
+    const store = tx.objectStore(DB_STORE);
+    for (const task of tasks) store.put(task);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error ?? new Error('下载记录写入失败'));
+    tx.onabort = () => reject(tx.error ?? new Error('下载记录事务已中止'));
+  });
+}
+
 export async function removeTask(id: string): Promise<void> {
   await transaction('readwrite', (store) => store.delete(id));
 }
