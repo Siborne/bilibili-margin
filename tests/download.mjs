@@ -282,6 +282,122 @@ try {
     }
   });
   if (leftover.length) throw new Error(`任务完成后仍残留临时目录：${leftover.join(', ')}`);
+  const beforeRetryIds = await page.evaluate(async () => {
+    const db = await new Promise((resolve, reject) => {
+      const request = indexedDB.open('margin-downloads', 1);
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction('tasks', 'readwrite');
+      tx.objectStore('tasks').put({
+        id: 'failed-link-retry',
+        bvid: 'BV1xx411c7mD',
+        aid: 1,
+        cid: 100,
+        page: 1,
+        partTitle: '第一集',
+        title: '下载测试视频',
+        owner: '测试 UP',
+        multipleParts: true,
+        duration: 1,
+        qualityId: 80,
+        videoCodecs: 'avc1.64001e',
+        audioCodecs: 'mp4a.40.2',
+        mode: 'merged',
+        status: 'error',
+        phase: '下载中断：媒体服务器连续连接失败',
+        progress: 18,
+        downloaded: 11,
+        total: 29,
+        outputName: '下载测试视频.mp4',
+        error: '媒体服务器连续连接失败，请检查网络后重试',
+        requiredOrigins: ['https://old.example/*'],
+        createdAt: 1234,
+        updatedAt: 2345,
+      });
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error);
+    });
+    const tasks = await new Promise((resolve, reject) => {
+      const request = db.transaction('tasks', 'readonly').objectStore('tasks').getAll();
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    db.close();
+    return tasks.map((item) => item.id).sort();
+  });
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('#source:not([hidden])', { timeout: 15_000 });
+  await page.locator('#link').fill('https://www.bilibili.com/video/BV1xx411c7mD');
+  await page.locator('#lookup').click();
+  await page.waitForFunction(() => document.querySelector('#title')?.textContent === '下载测试视频'
+    && document.querySelector('#part')?.value === '100');
+  await page.waitForFunction(() => !document.querySelector('#start')?.disabled);
+  await page.locator('#mode').selectOption('merged');
+  await page.locator('#start').click();
+  let revived;
+  const retryDeadline = Date.now() + 20_000;
+  while (Date.now() < retryDeadline) {
+    revived = await page.evaluate(async () => {
+      const db = await new Promise((resolve, reject) => {
+        const request = indexedDB.open('margin-downloads', 1);
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      const task = await new Promise((resolve, reject) => {
+        const request = db.transaction('tasks', 'readonly').objectStore('tasks').get('failed-link-retry');
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      db.close();
+      return task;
+    });
+    if (revived?.status === 'completed') break;
+    await page.waitForTimeout(250);
+  }
+  if (revived?.status !== 'completed') {
+    const debug = await page.evaluate(() => ({
+      boot: document.querySelector('#boot-status')?.textContent,
+      toast: document.querySelector('#toast')?.textContent,
+      history: document.querySelector('#history')?.textContent,
+      input: document.querySelector('#link')?.value,
+      mode: document.querySelector('#mode')?.value,
+      startDisabled: document.querySelector('#start')?.disabled,
+      errors: [],
+    }));
+    throw new Error(`链接重新提交失败任务后没有自动完成：${JSON.stringify({ revived, debug, pageErrors: errors })}`);
+  }
+  if (revived.error || revived.requiredOrigins?.length) {
+    throw new Error(`重新排队的失败任务仍残留失败状态：${JSON.stringify(revived)}`);
+  }
+  const afterRetryIds = await page.evaluate(async () => {
+    const db = await new Promise((resolve, reject) => {
+      const request = indexedDB.open('margin-downloads', 1);
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    const tasks = await new Promise((resolve, reject) => {
+      const request = db.transaction('tasks', 'readonly').objectStore('tasks').getAll();
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    db.close();
+    return tasks.map((item) => item.id).sort();
+  });
+  if (JSON.stringify(afterRetryIds) !== JSON.stringify(beforeRetryIds)) {
+    throw new Error(`链接重新提交失败任务时新增了重复记录：${JSON.stringify({ beforeRetryIds, afterRetryIds })}`);
+  }
+  if (!(await page.locator('#boot-status').textContent())?.includes('失败任务已重新加入队列')) {
+    throw new Error('链接重新提交失败任务后没有显示正确的重新入队提示');
+  }
+  if ((await page.evaluate(async () => chrome.downloads.search({})))
+    .filter((item) => item.state === 'complete').length !== 4) {
+    throw new Error('链接重新提交失败任务后没有生成新的成品文件');
+  }
+  await page.locator('#clear-done').click();
+  await page.waitForSelector('.history-empty');
   const seeded = await page.evaluate(async () => {
     const db = await new Promise((resolve, reject) => {
       const request = indexedDB.open('margin-downloads', 1);

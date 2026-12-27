@@ -29,6 +29,7 @@ import {
   type DownloadStatus,
   type DownloadTask,
 } from './storage';
+import { planEnqueue } from './queue';
 
 const byId = <T extends HTMLElement>(id: string): T => {
   const node = document.getElementById(id);
@@ -748,36 +749,27 @@ function pendingHead(tasks: DownloadTask[]): DownloadTask | undefined {
     .sort((a, b) => a.createdAt - b.createdAt)[0];
 }
 
-function taskIdentity(task: Pick<DownloadTask, 'bvid' | 'cid' | 'mode' | 'qualityId'>): string {
-  return `${task.bvid}|${task.cid}|${task.mode}|${task.qualityId}`;
-}
-
-async function enqueueTasks(tasks: DownloadTask[]): Promise<boolean> {
-  if (!tasks.length) return false;
+async function enqueueTasks(tasks: DownloadTask[]): Promise<{ added: number; revived: number } | null> {
+  if (!tasks.length) return null;
   const existing = await listTasks();
-  const pending = new Set(existing.filter((task) => task.status !== 'completed').map(taskIdentity));
-  const fresh: DownloadTask[] = [];
-  for (const task of tasks) {
-    const key = taskIdentity(task);
-    if (pending.has(key)) continue;
-    pending.add(key);
-    fresh.push(task);
-  }
-  const skipped = tasks.length - fresh.length;
-  if (!fresh.length) {
+  const plan = planEnqueue(existing, tasks);
+  if (!plan.writes.length) {
     toast('相同分 P、画质和保存内容的未完成任务已在队列中');
-    return false;
+    return null;
   }
-  if (existing.filter((task) => task.status === 'queued').length + fresh.length > 300) {
+  if (existing.filter((task) => task.status === 'queued').length + plan.queued > 300) {
     toast('下载队列最多保留 300 个等待任务，请先等待或移除一部分');
-    return false;
+    return null;
   }
-  await saveTasks(fresh);
+  await saveTasks(plan.writes);
   await renderHistory();
-  const suffix = skipped ? `（已跳过 ${skipped} 项重复任务）` : '';
-  toast((fresh.length > 1 ? `已加入下载队列：${fresh.length} 个分 P` : '已加入下载队列') + suffix);
+  const messages: string[] = [];
+  if (plan.added) messages.push(plan.added > 1 ? `已加入下载队列：${plan.added} 个分 P` : '已加入下载队列');
+  if (plan.revived) messages.push(plan.revived > 1 ? `已重新加入 ${plan.revived} 个失败任务` : '失败任务已重新加入队列');
+  const suffix = plan.skipped ? `（已跳过 ${plan.skipped} 项重复任务）` : '';
+  toast(messages.join('，') + suffix);
   void pumpQueue();
-  return true;
+  return { added: plan.added, revived: plan.revived };
 }
 
 async function queueExisting(task: DownloadTask): Promise<void> {
@@ -909,8 +901,13 @@ startButton.addEventListener('click', () => {
       }
       if (!await hasStorageCapacity(tasks.length)) return;
       if (!await authorizeDestination()) return;
-      if (await enqueueTasks(tasks)) {
-        setBoot(tasks.length > 1 ? `已把 ${tasks.length} 个分 P 加入队列，可以继续解析下一个视频。` : '已加入队列，可以继续解析下一个视频或调整下载内容。');
+      const result = await enqueueTasks(tasks);
+      if (result) {
+        setBoot(result.revived && !result.added
+          ? '失败任务已重新加入队列，可以继续解析下一个视频。'
+          : result.added > 1
+            ? `已把 ${result.added} 个分 P 加入队列，可以继续解析下一个视频。`
+            : '已加入队列，可以继续解析下一个视频或调整下载内容。');
       }
     } finally {
       submitting = false;
