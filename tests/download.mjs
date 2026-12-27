@@ -112,12 +112,12 @@ try {
               duration: 1,
               video: [{
                 id: 80, baseUrl: 'https://upos-sz-mirrorcos.bilivideo.com/video.m4s',
-                backupUrl: ['https://upos-sz-mirrorali.bilivideo.com/video.m4s'],
+                backupUrl: ['https://upos-lcdn-cqgl01.solseed.cn/video.m4s'],
                 bandwidth: 1000, codecs: 'avc1.64001e', width: 320, height: 180, frameRate: 24,
               }],
               audio: [{
                 id: 30280, baseUrl: 'https://upos-sz-mirrorcos.bilivideo.com/audio.m4s',
-                backupUrl: ['https://upos-sz-mirrorali.bilivideo.com/audio.m4s'],
+                backupUrl: ['https://zz13.yirujs.com/audio.m4s'],
                 bandwidth: 96000, codecs: 'mp4a.40.2',
               }],
             },
@@ -128,15 +128,11 @@ try {
     }
     return route.abort();
   });
-  const deniedOnce = new Set();
   await context.route('https://*.bilivideo.com/**', (route) => {
-    const name = new URL(route.request().url()).pathname;
-    if (!deniedOnce.has(name)) {
-      deniedOnce.add(name);
-      return route.fulfill({ status: 403, body: 'expired test signature' });
-    }
-    return rangeResponse(route, name.endsWith('audio.m4s') ? audio : video);
+    return route.fulfill({ status: 403, body: 'expired test signature' });
   });
+  await context.route('https://*.solseed.cn/**', (route) => rangeResponse(route, video));
+  await context.route('https://*.yirujs.com/**', (route) => rangeResponse(route, audio));
 
   const page = await context.newPage();
   await page.addInitScript(() => {
@@ -163,9 +159,11 @@ try {
   page.on('console', (message) => {
     if (message.type() === 'error' && !message.text().includes('status of 403')) errors.push(`console: ${message.text()}`);
   });
-  await page.goto(`chrome-extension://${extensionId}/download.html?bvid=BV1xx411c7mD`, { waitUntil: 'domcontentloaded' });
+  const initialVideoUrl = 'https://www.bilibili.com/video/BV1xx411c7mD';
+  await page.goto(`chrome-extension://${extensionId}/download.html?url=${encodeURIComponent(initialVideoUrl)}`, { waitUntil: 'domcontentloaded' });
   await page.waitForSelector('#source:not([hidden])', { timeout: 15_000 });
   await page.waitForFunction(() => document.querySelector('#title')?.textContent === '下载测试视频');
+  if (!(await page.locator('#link').inputValue()).includes('BV1xx411c7mD')) throw new Error('从入口打开下载中心时没有把视频地址带入输入框');
   const title = await page.locator('#title').textContent();
   const quality = await page.locator('#quality option').first().textContent();
   if (title !== '下载测试视频' || !quality?.includes('1080P')) throw new Error(`解析结果不正确：${title} / ${quality}`);
@@ -241,6 +239,7 @@ try {
   await page.locator('#link').fill('https://www.bilibili.com/video/BV1xx411c7mE');
   await page.locator('#lookup').click();
   await page.waitForFunction(() => document.querySelector('#title')?.textContent === '队列第二个视频');
+  await page.waitForFunction(() => !document.querySelector('#start')?.disabled);
   await page.locator('#start').click();
   let downloads = [];
   let queueError = null;
@@ -346,9 +345,15 @@ try {
   try {
     let denialSw = denialContext.serviceWorkers()[0];
     if (!denialSw) denialSw = await denialContext.waitForEvent('serviceworker', { timeout: 10_000 });
+    await denialContext.route('https://www.bilibili.com/video/**', (route) => route.fulfill({ status: 200, contentType: 'text/html', body: '<html><body>mock video</body></html>' }));
+    const videoTab = await denialContext.newPage();
+    await videoTab.goto('https://www.bilibili.com/video/BV1g1Ufz4EYQ?p=2&vd_source=test');
+    await videoTab.waitForTimeout(1500);
     const denialPage = await denialContext.newPage();
-    await denialPage.goto(`chrome-extension://${new URL(denialSw.url()).host}/download.html?bvid=BV1xx411c7mD`, { waitUntil: 'domcontentloaded' });
+    await denialPage.goto(`chrome-extension://${new URL(denialSw.url()).host}/download.html`, { waitUntil: 'domcontentloaded' });
     await denialPage.waitForFunction(() => document.querySelector('#boot-status')?.textContent?.includes('首次使用下载中心'));
+    const prefilled = await denialPage.locator('#link').inputValue();
+    if (!prefilled.includes('BV1g1Ufz4EYQ') || !prefilled.includes('p=2')) throw new Error('直接打开下载中心时没有预填已打开的视频地址');
     await denialPage.evaluate(() => { chrome.permissions.request = async () => false; });
     await denialPage.locator('#lookup').click();
     await denialPage.waitForFunction(() => document.querySelector('#boot-status')?.textContent?.includes('需要允许'));
