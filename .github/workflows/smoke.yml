@@ -26,6 +26,10 @@ jobs:
         run: node --test tests/heatmap-reliability.cjs
       - run: npx playwright install --with-deps chromium
       - run: npm run build
+      - name: Install FFmpeg for browser download tests
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - name: Browser video download queue, permissions and cleanup
+        run: npm run test:download
       - name: Display version and update comparison
         run: node tests/popup-version.mjs
         env:
