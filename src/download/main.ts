@@ -5,7 +5,7 @@ import {
   pageFromInput,
   type VideoInfo,
 } from './bili';
-import { buildDownload, MediaPermissionError, mediaOriginsFromFormats, type DownloadProgress } from './engine';
+import { buildDownload, MediaPermissionError, type DownloadProgress } from './engine';
 import {
   defaultAudio,
   defaultQualityId,
@@ -83,7 +83,7 @@ let toastTimer = 0;
 let destinationDirectory: FileSystemDirectoryHandle | null = null;
 const mediaHeaderRuleId = 7202601;
 const downloadPermissions: chrome.runtime.ManifestPermission[] = ['downloads', 'declarativeNetRequestWithHostAccess'];
-const apiOrigin = ['https://api.bilibili.com/*'];
+const downloadOriginPattern = ['https://*/*'];
 let downloadPermissionReady = false;
 
 interface PermissionDirectoryHandle extends FileSystemDirectoryHandle {
@@ -138,17 +138,16 @@ function removeMediaRequestHeaders(): void {
 
 async function hasDownloadPermissions(): Promise<boolean> {
   try {
-    return await chrome.permissions.contains({ permissions: downloadPermissions, origins: apiOrigin });
+    return await chrome.permissions.contains({ permissions: downloadPermissions, origins: downloadOriginPattern });
   } catch {
     return false;
   }
 }
 
-async function ensureDownloadPermissions(extraOrigins: string[] = []): Promise<boolean> {
-  if (downloadPermissionReady && !extraOrigins.length) return true;
-  const origins = [...new Set([...apiOrigin, ...extraOrigins])];
+async function ensureDownloadPermissions(): Promise<boolean> {
+  if (downloadPermissionReady) return true;
   try {
-    const granted = await chrome.permissions.request({ permissions: downloadPermissions, origins });
+    const granted = await chrome.permissions.request({ permissions: downloadPermissions, origins: downloadOriginPattern });
     downloadPermissionReady = granted;
     if (granted) await installMediaRequestHeaders();
     return granted;
@@ -769,10 +768,9 @@ async function queueExisting(task: DownloadTask): Promise<void> {
     toast('当前任务结束后会自动继续队列');
     return;
   }
-  const requiredOrigins = task.requiredOrigins ?? [];
-  if (!await ensureDownloadPermissions(requiredOrigins)) {
-    setBoot('未获得下载权限或新媒体节点授权，无法继续下载。请点击“继续下载”并允许访问。', true);
-    toast('需要允许下载和访问新的 B 站媒体节点才能继续下载', 4800);
+  if (!await ensureDownloadPermissions()) {
+    setBoot('未获得下载权限，无法继续下载。请点击“继续下载”并允许访问 B 站接口与动态媒体 CDN。', true);
+    toast('需要允许下载和访问 B 站媒体 CDN 才能继续下载', 4800);
     return;
   }
   task.requiredOrigins = undefined;
@@ -855,7 +853,7 @@ async function parseFromInput(): Promise<void> {
   const value = input.value.trim();
   if (!value) return;
   if (!await ensureDownloadPermissions()) {
-    const message = '需要允许“下载”和访问 B 站接口、媒体 CDN 才能解析下载。请点击“解析”重新授权。';
+    const message = '需要允许“下载”和访问 B 站接口与动态媒体 CDN（浏览器会显示为读取网站数据）才能解析下载。请点击“解析”重新授权。';
     setBoot(message, true);
     toast('未授予下载权限，无法解析和下载', 4800);
     return;
@@ -887,9 +885,8 @@ startButton.addEventListener('click', () => {
   startButton.disabled = true;
   void (async () => {
     try {
-      const mediaOrigins = currentFormats ? mediaOriginsFromFormats(currentFormats) : [];
-      if (!await ensureDownloadPermissions(mediaOrigins)) {
-        setBoot('未获得下载权限，无法加入队列。请点击“解析”或“加入下载队列”并允许访问 B 站接口和媒体 CDN。', true);
+      if (!await ensureDownloadPermissions()) {
+        setBoot('未获得下载权限，无法加入队列。请点击“加入下载队列”并允许访问 B 站接口与动态媒体 CDN。', true);
         toast('未授予下载权限，无法开始下载', 4800);
         return;
       }
@@ -988,7 +985,7 @@ async function boot(): Promise<void> {
   }
   const inputValue = input.value.trim();
   if (!downloadPermissionReady) {
-    if (inputValue) setBoot('首次使用下载中心需要授权访问 B 站接口和媒体 CDN，请点击“解析”并允许权限。');
+    if (inputValue) setBoot('首次使用下载中心需要授权访问 B 站接口与动态媒体 CDN（浏览器会显示为读取网站数据），请点击“解析”并允许。');
     return;
   }
   if (inputValue && bvidFromInput(inputValue)) {

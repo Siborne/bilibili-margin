@@ -354,9 +354,16 @@ try {
     await denialPage.waitForFunction(() => document.querySelector('#boot-status')?.textContent?.includes('首次使用下载中心'));
     const prefilled = await denialPage.locator('#link').inputValue();
     if (!prefilled.includes('BV1g1Ufz4EYQ') || !prefilled.includes('p=2')) throw new Error('直接打开下载中心时没有预填已打开的视频地址');
-    await denialPage.evaluate(() => { chrome.permissions.request = async () => false; });
+    await denialPage.evaluate(() => {
+      chrome.permissions.request = async (request) => {
+        window.__downloadPermissionRequest = request;
+        return false;
+      };
+    });
     await denialPage.locator('#lookup').click();
     await denialPage.waitForFunction(() => document.querySelector('#boot-status')?.textContent?.includes('需要允许'));
+    const requested = await denialPage.evaluate(() => window.__downloadPermissionRequest);
+    if (!requested?.origins?.includes('https://*/*')) throw new Error('权限请求必须使用清单中声明的完整 https://*/* 模式');
     if (await denialPage.locator('#source:not([hidden])').count()) throw new Error('拒绝授权后仍然解析了视频');
   } finally {
     await denialContext.close();

@@ -61,11 +61,9 @@ App 推荐流授权默认保存在后台可访问的 `chrome.storage.session` �
 - `declarativeNetRequestWithHostAccess`（可选）：首次使用下载中心时申请，只对当前下载中心标签页中用户已授权的媒体节点设置 B 站 `Referer／Origin`，用于满足 CDN 防盗链校验；不拦截、读取或改写其他标签页和未授权域名的请求。下载中心关闭时会删除该会话规则。
 - 内容脚本只运行在 `*.bilibili.com` 页面。
 - `app.bilibili.com` 主机权限：实验功能「App 推荐流」需要从后台请求 B 站 App 推荐接口（该接口不允许网页跨域访问）；功能关闭时不发请求。
-- 下载中心把 `https://*/*` 声明为可选项，只是为了在运行时申请 B 站播放接口临时返回的 PCDN 域名，并不等于安装时或首次使用时授权所有网站。实际授权仍按用户操作分两步、按精确主机申请：
-  - 首次点击“解析”时只申请 `https://api.bilibili.com/*`、`downloads` 和 `declarativeNetRequestWithHostAccess`，用于读取视频信息、WBI 播放地址和分 P 列表。
-  - 点击“加入下载队列”时，根据当前播放地址实际出现的视频／音频／备用节点逐个申请精确主机，例如 `*.bilivideo.com`、`*.bilivideo.cn`、`*.mountaintoys.cn`、`*.akamaized.net`，以及会轮换的 PCDN 节点（如 `*.solseed.cn`、`*.yirujs.com`）。播放地址刷新后若出现尚未授权的新节点，任务会暂停并提示点击“继续下载”完成新节点授权。
-  - `*.akamaized.net` 是 B 站部分地区和线路返回的 Akamai CDN；其他备用 CDN／PCDN 节点同理，只有实际出现在所选视频的签名播放地址里才会申请。
-- CSP 的 `connect-src https:` 只是允许扩展页面对运行时已授权的 HTTPS 节点发起 fetch；它不是主机权限，未获用户授权的域名仍无法获得扩展的跨域访问和请求头改写。
+- 下载中心把 `https://*/*` 声明为可选主机权限，并在用户首次点击“解析”时与 `downloads`、`declarativeNetRequestWithHostAccess` 一起申请，安装时不申请。B 站播放接口会为不同视频和不同会话返回轮换的第三方 CDN／PCDN 域名（如 `*.bilivideo.com`、`*.bilivideo.cn`、`*.mountaintoys.cn`、`*.akamaized.net`、`*.solseed.cn`、`*.yirujs.com`），且 Chrome 要求运行时申请的 origin 模式必须与可选项里声明的模式完全一致，因此不能可靠地缩小为固定主机清单。该权限只用于下载中心标签页对 B 站接口和播放地址返回的 HTTPS 媒体节点发起 fetch；不读取其他标签页内容。
+- 若用户之后在扩展管理中撤回了该可选权限，进行中的任务会暂停；再次点击“继续下载”时会重新请求权限，不会在后台静默访问新节点。
+- CSP 的 `connect-src https:` 只是允许扩展页面在已获得主机权限后向 HTTPS 媒体节点发起 fetch；它本身不是权限，也不授予主机访问权。
 - 不申请 `unlimitedStorage`：下载中心只把分轨和成品作为临时数据写入 OPFS，默认配额通常足以容纳常见视频（临时峰值约为成品的 2 倍）；开始任务前会检查 `navigator.storage.estimate()`，空间不足时明确提示并拒绝入队，不再无提示地失败。
 - 封面图片 `*.hdslb.com` 仅作为页面图片显示，不需要扩展的跨域 fetch 主机权限，因此不申请。
 
