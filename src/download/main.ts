@@ -144,9 +144,25 @@ async function hasDownloadPermissions(): Promise<boolean> {
   }
 }
 
+async function clearStaleOptionalOrigins(): Promise<void> {
+  try {
+    const manifest = chrome.runtime.getManifest();
+    const keep = new Set<string>([...(manifest.host_permissions ?? [])]);
+    for (const script of manifest.content_scripts ?? []) {
+      for (const match of script.matches ?? []) keep.add(match);
+    }
+    const all = await chrome.permissions.getAll();
+    const stale = (all.origins ?? []).filter((origin) => !keep.has(origin) && origin !== 'https://*/*' && origin !== 'https://github.com/*');
+    if (stale.length) await chrome.permissions.remove({ origins: stale });
+  } catch {
+    // 旧授权清理失败不阻塞当前申请。
+  }
+}
+
 async function ensureDownloadPermissions(): Promise<boolean> {
   if (downloadPermissionReady) return true;
   try {
+    await clearStaleOptionalOrigins();
     const granted = await chrome.permissions.request({ permissions: downloadPermissions, origins: downloadOriginPattern });
     downloadPermissionReady = granted;
     if (granted) await installMediaRequestHeaders();
@@ -642,6 +658,7 @@ async function runTask(task: DownloadTask): Promise<DownloadStatus | 'canceled'>
   task.updatedAt = Date.now();
   await saveTask(task);
   paintActive(task);
+  await installMediaRequestHeaders();
 
   let lastSaved = 0;
   const progress = (update: DownloadProgress) => {
