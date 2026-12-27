@@ -135,7 +135,21 @@ function paint(s: Settings): void {
     });
   });
   $('#openDownloads').addEventListener('click', () => {
-    void chrome.tabs.create({ url: chrome.runtime.getURL('download.html') }).catch(() => {});
+    void chrome.tabs.query({ active: true, currentWindow: true }).then(async ([tab]) => {
+      let url = '';
+      if (tab?.id) {
+        try {
+          const target = await chrome.tabs.sendMessage(tab.id, { margin: 'current-download-target' }) as { url?: unknown } | undefined;
+          if (typeof target?.url === 'string' && /^https:\/\/www\.bilibili\.com\/video\/BV[0-9A-Za-z]{10}(?:[/?#]|$)/.test(target.url)) url = target.url;
+        } catch {
+          // 当前标签不是 B 站视频页。
+        }
+      }
+      const query = url ? `?url=${encodeURIComponent(url)}` : '';
+      return chrome.tabs.create({ url: chrome.runtime.getURL(`download.html${query}`) });
+    }).catch(() => {
+      void chrome.tabs.create({ url: chrome.runtime.getURL('download.html') }).catch(() => {});
+    });
   });
 })();
 

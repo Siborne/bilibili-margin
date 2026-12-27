@@ -5,7 +5,7 @@ import {
   pageFromInput,
   type VideoInfo,
 } from './bili';
-import { buildDownload, type DownloadProgress } from './engine';
+import { buildDownload, MediaPermissionError, mediaOriginsFromFormats, type DownloadProgress } from './engine';
 import {
   defaultAudio,
   defaultQualityId,
@@ -82,17 +82,8 @@ let historyLimit = 50;
 let toastTimer = 0;
 let destinationDirectory: FileSystemDirectoryHandle | null = null;
 const mediaHeaderRuleId = 7202601;
-const mediaDomains = ['bilivideo.com', 'bilivideo.cn', 'akamaized.net', 'szbdyd.com', 'ourdvsss.com', 'mountaintoys.cn'];
 const downloadPermissions: chrome.runtime.ManifestPermission[] = ['downloads', 'declarativeNetRequestWithHostAccess'];
-const downloadOrigins: string[] = [
-  'https://api.bilibili.com/*',
-  'https://*.bilivideo.com/*',
-  'https://*.bilivideo.cn/*',
-  'https://*.akamaized.net/*',
-  'https://*.szbdyd.com/*',
-  'https://*.ourdvsss.com/*',
-  'https://*.mountaintoys.cn/*',
-];
+const apiOrigin = ['https://api.bilibili.com/*'];
 let downloadPermissionReady = false;
 
 interface PermissionDirectoryHandle extends FileSystemDirectoryHandle {
@@ -132,7 +123,6 @@ async function installMediaRequestHeaders(): Promise<void> {
         },
         condition: {
           tabIds: [tab.id],
-          requestDomains: mediaDomains,
           resourceTypes: ['xmlhttprequest', 'media', 'other'],
         },
       }],
@@ -148,16 +138,17 @@ function removeMediaRequestHeaders(): void {
 
 async function hasDownloadPermissions(): Promise<boolean> {
   try {
-    return await chrome.permissions.contains({ permissions: downloadPermissions, origins: downloadOrigins });
+    return await chrome.permissions.contains({ permissions: downloadPermissions, origins: apiOrigin });
   } catch {
     return false;
   }
 }
 
-async function ensureDownloadPermissions(): Promise<boolean> {
-  if (downloadPermissionReady) return true;
+async function ensureDownloadPermissions(extraOrigins: string[] = []): Promise<boolean> {
+  if (downloadPermissionReady && !extraOrigins.length) return true;
+  const origins = [...new Set([...apiOrigin, ...extraOrigins])];
   try {
-    const granted = await chrome.permissions.request({ permissions: downloadPermissions, origins: downloadOrigins });
+    const granted = await chrome.permissions.request({ permissions: downloadPermissions, origins });
     downloadPermissionReady = granted;
     if (granted) await installMediaRequestHeaders();
     return granted;
@@ -250,6 +241,35 @@ function syncPartLocation(info: VideoInfo, cid: number): void {
   const page = part?.page ?? 1;
   input.value = `https://www.bilibili.com/video/${info.bvid}${page > 1 ? `?p=${page}` : ''}`;
   window.history.replaceState(null, '', `?bvid=${info.bvid}${page > 1 ? `&p=${page}` : ''}`);
+}
+
+function isBilibiliVideoUrl(value: string): boolean {
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:'
+      && (url.hostname === 'www.bilibili.com' || url.hostname === 'bilibili.com')
+      && /^\/video\/BV[0-9A-Za-z]{10}\/?$/.test(url.pathname);
+  } catch {
+    return false;
+  }
+}
+
+async function openVideoTabUrl(): Promise<string | null> {
+  try {
+    const tabs = await chrome.tabs.query({});
+    for (const tab of tabs) {
+      if (!tab.id) continue;
+      try {
+        const reply = await chrome.tabs.sendMessage(tab.id, { margin: 'current-download-target' }) as { url?: unknown } | undefined;
+        if (typeof reply?.url === 'string' && isBilibiliVideoUrl(reply.url)) return reply.url;
+      } catch {
+        // 非 B 站视频标签页没有下载桥接脚本。
+      }
+    }
+    return null;
+  } catch {
+    return null;
+  }
 }
 
 function updateQueueHint(): void {
@@ -658,6 +678,17 @@ async function runTask(task: DownloadTask): Promise<DownloadStatus | 'canceled'>
       active.hidden = true;
       return 'canceled';
     }
+    if (error instanceof MediaPermissionError) {
+      task.status = 'paused';
+      task.error = '';
+      task.requiredOrigins = error.origins;
+      task.phase = '需要授权访问新的媒体节点后继续下载';
+      task.updatedAt = Date.now();
+      paintActive(task);
+      await saveTask(task).catch(() => {});
+      toast('下载地址使用了尚未授权的媒体节点，点击“继续下载”完成授权', 5200);
+      return 'paused';
+    }
     const aborted = error instanceof DOMException && error.name === 'AbortError';
     task.status = aborted ? 'paused' : 'error';
     task.error = aborted ? '' : downloadErrorMessage(error);
@@ -738,11 +769,13 @@ async function queueExisting(task: DownloadTask): Promise<void> {
     toast('当前任务结束后会自动继续队列');
     return;
   }
-  if (!await ensureDownloadPermissions()) {
-    setBoot('未获得下载权限，无法继续下载。请点击“解析”并允许访问 B 站接口和媒体 CDN。', true);
-    toast('需要允许下载和访问 B 站媒体 CDN 才能继续下载', 4800);
+  const requiredOrigins = task.requiredOrigins ?? [];
+  if (!await ensureDownloadPermissions(requiredOrigins)) {
+    setBoot('未获得下载权限或新媒体节点授权，无法继续下载。请点击“继续下载”并允许访问。', true);
+    toast('需要允许下载和访问新的 B 站媒体节点才能继续下载', 4800);
     return;
   }
+  task.requiredOrigins = undefined;
   task.status = 'queued';
   task.error = '';
   task.phase = '等待继续下载';
@@ -854,7 +887,8 @@ startButton.addEventListener('click', () => {
   startButton.disabled = true;
   void (async () => {
     try {
-      if (!await ensureDownloadPermissions()) {
+      const mediaOrigins = currentFormats ? mediaOriginsFromFormats(currentFormats) : [];
+      if (!await ensureDownloadPermissions(mediaOrigins)) {
         setBoot('未获得下载权限，无法加入队列。请点击“解析”或“加入下载队列”并允许访问 B 站接口和媒体 CDN。', true);
         toast('未授予下载权限，无法开始下载', 4800);
         return;
@@ -928,9 +962,16 @@ async function boot(): Promise<void> {
   destinationDirectory = await loadDownloadDirectory();
   await refreshDestination();
   const params = new URLSearchParams(location.search);
-  const supplied = params.get('bvid');
-  const page = Number(params.get('p')) || undefined;
-  if (supplied) input.value = `https://www.bilibili.com/video/${supplied}${page && page > 1 ? `?p=${page}` : ''}`;
+  const rawUrl = params.get('url');
+  const urlParam = rawUrl && isBilibiliVideoUrl(rawUrl) ? rawUrl : null;
+  const supplied = params.get('bvid') ?? (urlParam ? bvidFromInput(urlParam) : null);
+  const page = Number(params.get('p')) || (urlParam ? pageFromInput(urlParam) : undefined);
+  if (urlParam) input.value = urlParam;
+  else if (supplied) input.value = `https://www.bilibili.com/video/${supplied}${page && page > 1 ? `?p=${page}` : ''}`;
+  if (!input.value.trim()) {
+    const tabUrl = await openVideoTabUrl();
+    if (tabUrl) input.value = tabUrl;
+  }
   try {
     const tasks = await listTasks();
     const interrupted = tasks.filter((task) => ['downloading', 'muxing', 'saving'].includes(task.status));
@@ -945,14 +986,13 @@ async function boot(): Promise<void> {
   } catch (error) {
     toast(error instanceof Error ? error.message : '无法读取历史任务');
   }
+  const inputValue = input.value.trim();
   if (!downloadPermissionReady) {
-    if (supplied) setBoot('首次使用下载中心需要授权访问 B 站接口和媒体 CDN，请点击“解析”并允许权限。');
+    if (inputValue) setBoot('首次使用下载中心需要授权访问 B 站接口和媒体 CDN，请点击“解析”并允许权限。');
     return;
   }
-  if (supplied && bvidFromInput(supplied)) {
-    await loadVideoFixed(supplied, page);
-  } else if (input.value.trim()) {
-    await loadVideoFixed(input.value.trim(), page);
+  if (inputValue && bvidFromInput(inputValue)) {
+    await loadVideoFixed(inputValue, page);
   }
 }
 

@@ -20,6 +20,49 @@ const SLOW_WINDOW_BYTES = 64 * 1024;
 const PROBE_BYTES = 256 * 1024;
 const PROBE_TIMEOUT = 3_000;
 
+export class MediaPermissionError extends Error {
+  readonly origins: string[];
+
+  constructor(origins: string[]) {
+    super('需要授权访问新的媒体节点后才能继续下载');
+    this.name = 'MediaPermissionError';
+    this.origins = origins;
+  }
+}
+
+export function originsFromUrls(urls: readonly string[]): string[] {
+  const origins = new Set<string>();
+  for (const value of urls) {
+    try {
+      const url = new URL(value);
+      if (url.protocol === 'https:' && !url.username && !url.password) origins.add(`https://${url.hostname}/*`);
+    } catch {
+      // 忽略无效地址，由传输阶段按原逻辑报错。
+    }
+  }
+  return [...origins];
+}
+
+export function mediaOriginsFromFormats(formats: MediaFormats): string[] {
+  const urls = [
+    ...formats.qualities.flatMap((quality) => quality.stream.urls),
+    ...formats.audios.flatMap((stream) => stream.urls),
+    ...formats.progressive.flatMap((stream) => stream.urls),
+  ];
+  return originsFromUrls(urls);
+}
+
+async function requireMediaPermission(origins: string[]): Promise<void> {
+  if (!origins.length) return;
+  let granted = false;
+  try {
+    granted = await chrome.permissions.contains({ origins });
+  } catch {
+    granted = false;
+  }
+  if (!granted) throw new MediaPermissionError(origins);
+}
+
 export interface DownloadProgress {
   status: 'downloading' | 'muxing' | 'saving';
   phase: string;
@@ -231,6 +274,7 @@ async function transferStream(
   let stream = initial;
   let offset = (await handle.getFile()).size;
   let total = 0;
+  await requireMediaPermission(originsFromUrls(stream.urls));
   let urls = await rankStreamUrls(stream.urls, signal);
   let failures = 0;
   let failureFloor = offset;
@@ -270,6 +314,7 @@ async function transferStream(
       if (failures >= MAX_FAILURES) throw new Error('媒体服务器连续连接失败，请检查网络后重试');
       if (candidate >= urls.length) {
         stream = await refresh();
+        await requireMediaPermission(originsFromUrls(stream.urls));
         urls = await rankStreamUrls(stream.urls, signal);
         candidate = 0;
         await wait(Math.min(4000, 300 * 2 ** Math.min(failures, 4)), signal);
@@ -382,6 +427,7 @@ export async function buildDownload(
   onProgress({ status: 'downloading', phase: '正在解析最新播放地址', progress: 1, downloaded: 0, total: 0 });
   const resolved = await resolveMedia(task.bvid, task.cid, signal);
   const formats = resolved.formats;
+  await requireMediaPermission(mediaOriginsFromFormats(formats));
   const filename = outputName(task);
 
   if (task.mode === 'direct') {

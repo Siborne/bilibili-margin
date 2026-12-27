@@ -23,6 +23,7 @@ export interface DownloadTask {
   total: number;
   outputName: string;
   error: string;
+  requiredOrigins?: string[];
   createdAt: number;
   updatedAt: number;
 }

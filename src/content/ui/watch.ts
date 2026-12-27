@@ -49,6 +49,8 @@ import { formatShortcut, isShortcutRecording, matchesShortcut, type ShortcutActi
 import { installRightDragGuard, isGestureContextMenu } from './gesture-guard';
 import type { SkinKind } from '../routes';
 
+let downloadBridgeInstalled = false;
+
 // IconMCP headphones, normalized from its 16-unit grid to the shared 24-unit wrapper.
 const LISTEN_ICON = '<g data-iconmcp="headphones" transform="scale(1.5)" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"><path d="M2.25 10 L2.25 8 A5.75 5.75 0 0 1 13.75 8 L13.75 10"/><rect x="2.25" y="9" width="3.25" height="4.75" rx="1"/><rect x="10.5" y="9" width="3.25" height="4.75" rx="1"/></g>';
 
@@ -107,6 +109,14 @@ export class WatchSkin {
       if (!target) return;
       void chrome.runtime.sendMessage({ margin: 'open-download', ...target });
     };
+    if (isWatch && !downloadBridgeInstalled) {
+      downloadBridgeInstalled = true;
+      chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+        if (message?.margin !== 'current-download-target') return;
+        const target = downloadTarget();
+        if (target) sendResponse({ ...target, url: location.href });
+      });
+    }
     if (isWatch && /^\/list\/watchlater\/?$/.test(location.pathname)) void resumeWatchLater();
     if (isWatch) this.bg.cap(30);
     // 全局换皮样式（watch.css + pages.css）由入口脚本在 document_start 挂上（见 main.ts skinStyle），这里只补类名
