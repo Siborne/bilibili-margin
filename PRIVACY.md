@@ -58,14 +58,14 @@ App 推荐流授权默认保存在后台可访问的 `chrome.storage.session` �
 - `storage`：保存上面列出的设置。
 - `alarms`：更新提醒按设定周期唤醒后台查询版本号；提醒关闭时不创建定时任务。
 - `downloads`（可选）：首次在下载中心点击“解析”或“加入下载队列”时由用户授权，用于把已经在本机合流的文件交给浏览器下载目录并查询保存完成状态；不使用下载功能时不申请。
-- `declarativeNetRequestWithHostAccess`（可选）：与下列 B 站媒体主机权限一起在首次使用时申请，只对当前下载中心标签页发往这些域名的请求设置 B 站 `Referer／Origin`，用于满足 CDN 防盗链校验；不拦截、读取或改写其他标签页和其他网站的请求。下载中心关闭时会删除该会话规则。
+- `declarativeNetRequestWithHostAccess`（可选）：首次使用下载中心时申请，只对当前下载中心标签页中用户已授权的媒体节点设置 B 站 `Referer／Origin`，用于满足 CDN 防盗链校验；不拦截、读取或改写其他标签页和未授权域名的请求。下载中心关闭时会删除该会话规则。
 - 内容脚本只运行在 `*.bilibili.com` 页面。
 - `app.bilibili.com` 主机权限：实验功能「App 推荐流」需要从后台请求 B 站 App 推荐接口（该接口不允许网页跨域访问）；功能关闭时不发请求。
-- 下载中心可选主机权限（仅在用户首次使用下载功能时一并申请）：
-  - `https://api.bilibili.com/*`：读取视频信息、WBI 播放地址和分 P 列表。
-  - `https://*.bilivideo.com/*`、`https://*.bilivideo.cn/*`：B 站主 CDN 与 PCDN 节点，承载视频和音频分轨。
-  - `https://*.akamaized.net/*`：B 站给部分地区和线路返回的 Akamai CDN 节点（如 `upos-hz-mirrorakam.akamaized.net`），仅当播放地址实际指向该域时才用到。
-  - `https://*.szbdyd.com/*`、`https://*.ourdvsss.com/*`、`https://*.mountaintoys.cn/*`：B 站播放接口可能返回的备用 CDN／PCDN 节点。
+- 下载中心把 `https://*/*` 声明为可选项，只是为了在运行时申请 B 站播放接口临时返回的 PCDN 域名，并不等于安装时或首次使用时授权所有网站。实际授权仍按用户操作分两步、按精确主机申请：
+  - 首次点击“解析”时只申请 `https://api.bilibili.com/*`、`downloads` 和 `declarativeNetRequestWithHostAccess`，用于读取视频信息、WBI 播放地址和分 P 列表。
+  - 点击“加入下载队列”时，根据当前播放地址实际出现的视频／音频／备用节点逐个申请精确主机，例如 `*.bilivideo.com`、`*.bilivideo.cn`、`*.mountaintoys.cn`、`*.akamaized.net`，以及会轮换的 PCDN 节点（如 `*.solseed.cn`、`*.yirujs.com`）。播放地址刷新后若出现尚未授权的新节点，任务会暂停并提示点击“继续下载”完成新节点授权。
+  - `*.akamaized.net` 是 B 站部分地区和线路返回的 Akamai CDN；其他备用 CDN／PCDN 节点同理，只有实际出现在所选视频的签名播放地址里才会申请。
+- CSP 的 `connect-src https:` 只是允许扩展页面对运行时已授权的 HTTPS 节点发起 fetch；它不是主机权限，未获用户授权的域名仍无法获得扩展的跨域访问和请求头改写。
 - 不申请 `unlimitedStorage`：下载中心只把分轨和成品作为临时数据写入 OPFS，默认配额通常足以容纳常见视频（临时峰值约为成品的 2 倍）；开始任务前会检查 `navigator.storage.estimate()`，空间不足时明确提示并拒绝入队，不再无提示地失败。
 - 封面图片 `*.hdslb.com` 仅作为页面图片显示，不需要扩展的跨域 fetch 主机权限，因此不申请。
 
