@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   bvidFromInput,
+  pageFromInput,
 } from '../../src/download/bili';
 import {
   defaultQualityId,
@@ -54,6 +55,13 @@ describe('download format selection', () => {
     expect(bvidFromInput('BV1xx411c7mD')).toBe('BV1xx411c7mD');
     expect(bvidFromInput('https://www.bilibili.com/video/BV1xx411c7mD/?p=2')).toBe('BV1xx411c7mD');
     expect(bvidFromInput('https://example.com/not-a-video')).toBeNull();
+  });
+
+  it('reads the part number from pasted Bilibili URLs', () => {
+    expect(pageFromInput('https://www.bilibili.com/video/BV1xx411c7mD/?p=2')).toBe(2);
+    expect(pageFromInput('https://www.bilibili.com/video/BV1xx411c7mD?p=12&t=3')).toBe(12);
+    expect(pageFromInput('BV1xx411c7mD')).toBeUndefined();
+    expect(pageFromInput('https://www.bilibili.com/video/BV1xx411c7mD?p=0')).toBeUndefined();
   });
 
   it('builds Windows-safe output names without changing the title', () => {

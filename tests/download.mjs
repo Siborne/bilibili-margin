@@ -166,6 +166,16 @@ try {
   if (!rules.some((rule) => rule.action.requestHeaders?.some((header) => header.header.toLowerCase() === 'referer' && header.value === 'https://www.bilibili.com/'))) {
     throw new Error('下载中心没有安装媒体请求头规则');
   }
+  await page.locator('#link').fill('https://www.bilibili.com/video/BV1xx411c7mD?p=2');
+  await page.locator('#lookup').click();
+  await page.waitForFunction(() => document.querySelector('#part')?.value === '101');
+  if (!(await page.evaluate(() => location.search)).includes('p=2')) throw new Error('粘贴带 ?p=2 的链接后地址栏没有同步分 P');
+  if (!(await page.locator('#link').inputValue()).includes('?p=2')) throw new Error('粘贴带 ?p=2 的链接后输入框没有同步分 P');
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.waitForFunction(() => document.querySelector('#part')?.value === '101', null, { timeout: 15_000 });
+  await page.locator('#part').selectOption('100');
+  await page.waitForFunction(() => !location.search.includes('p=2'));
+  if ((await page.locator('#link').inputValue()).includes('?p=')) throw new Error('手动切换分 P 后输入框没有同步');
   const second = await context.newPage();
   await second.goto(`chrome-extension://${extensionId}/download.html`, { waitUntil: 'domcontentloaded' });
   await second.waitForFunction(() => document.querySelector('#boot-status')?.textContent?.includes('另一个标签页'));
@@ -208,7 +218,11 @@ try {
   await page.waitForFunction(() => document.querySelector('#destination-name')?.textContent === '浏览器默认下载目录');
 
   await page.locator('#all-parts').check();
-  await page.locator('#start').click();
+  await page.evaluate(() => {
+    const button = document.querySelector('#start');
+    button.click();
+    setTimeout(() => button.click(), 50);
+  });
   await page.locator('#link').fill('https://www.bilibili.com/video/BV1xx411c7mE');
   await page.locator('#lookup').click();
   await page.waitForFunction(() => document.querySelector('#title')?.textContent === '队列第二个视频');
@@ -242,7 +256,56 @@ try {
     if (kinds !== 'audio,video' || !item.filename.endsWith('.mp4')) throw new Error(`输出文件不正确：${kinds} @ ${item.filename}`);
   }
   if (errors.length) throw new Error(`下载中心发生页面错误：${errors.join('; ')}`);
-  console.log(`PASS download e2e: custom folder + 3 queued downloads (2 parts + 1 video)`);
+  const seeded = await page.evaluate(async () => {
+    const db = await new Promise((resolve, reject) => {
+      const request = indexedDB.open('margin-downloads', 1);
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    const base = Date.now() + 100_000;
+    const make = (id, status, createdAt, title) => ({
+      id, bvid: 'BV1xx411c7mD', aid: 1, cid: 100, page: 1, partTitle: '第一集', title, owner: '测试 UP',
+      multipleParts: true, duration: 1, qualityId: 80, videoCodecs: 'avc1.64001e', audioCodecs: 'mp4a.40.2',
+      mode: 'merged', status, phase: status === 'paused' ? '已暂停' : '等待开始', progress: 0, downloaded: 0, total: 0,
+      outputName: '', error: '', createdAt, updatedAt: createdAt,
+    });
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction('tasks', 'readwrite');
+      const store = tx.objectStore('tasks');
+      store.put(make('paused-head', 'paused', base, '暂停队首任务'));
+      for (let i = 0; i < 100; i++) store.put(make(`queued-${i}`, 'queued', base + i + 1, `等待任务${i + 1}`));
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    db.close();
+    return true;
+  });
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.waitForFunction(() => document.querySelector('#queue-summary')?.textContent?.includes('队列已暂停'), null, { timeout: 15_000 });
+  const firstRow = page.locator('#history .task-row').first();
+  if (!(await firstRow.locator('h3').textContent())?.includes('暂停队首任务')) throw new Error('暂停的阻塞队首没有置顶');
+  if (!await firstRow.getByRole('button', { name: '继续下载' }).count()) throw new Error('置顶的暂停任务没有“继续下载”按钮');
+  if (!await page.locator('.history-more').count()) throw new Error('历史任务超过一页时没有展开更多按钮');
+  await firstRow.getByRole('button', { name: '继续下载' }).click();
+  await page.waitForSelector('#pause:not([hidden])', { timeout: 10_000 });
+  await page.locator('#pause').click();
+  await page.waitForFunction(() => document.querySelector('#active-status')?.textContent === '已暂停', null, { timeout: 15_000 });
+  const remaining = await page.evaluate(async () => {
+    const db = await new Promise((resolve, reject) => {
+      const request = indexedDB.open('margin-downloads', 1);
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    const tasks = await new Promise((resolve, reject) => {
+      const request = db.transaction('tasks', 'readonly').objectStore('tasks').getAll();
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    db.close();
+    return tasks.filter((task) => task.status === 'queued').length;
+  });
+  if (remaining !== 100) throw new Error(`再次暂停队首后其余等待任务数量不对：${remaining}`);
+  console.log(`PASS download e2e: part sync, duplicate guard, custom folder, 3 downloads, paused head (${seeded})`);
 } catch (error) {
   failed = true;
   console.error(`FAIL download e2e: ${error instanceof Error ? error.stack || error.message : error}`);
