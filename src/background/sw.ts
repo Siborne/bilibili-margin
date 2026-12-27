@@ -99,7 +99,61 @@ async function handleApp(m: AppMessage): Promise<unknown> {
 }
 
 type OpenVideoTabMessage = { margin: 'open-video-tab'; bvid: string };
-type OpenDownloadMessage = { margin: 'open-download'; bvid: string; part?: number };
+type OpenDownloadMessage = { margin: 'open-download'; bvid?: unknown; part?: unknown };
+type DownloadRouteReply = { ok?: boolean; tabId?: unknown; windowId?: unknown };
+
+function parseOpenDownloadTarget(message: OpenDownloadMessage): { bvid: string; part: number } | null | undefined {
+  if (message.bvid === undefined) {
+    return message.part === undefined ? null : undefined;
+  }
+  if (typeof message.bvid !== 'string' || !/^BV[0-9A-Za-z]{10}$/.test(message.bvid)) return undefined;
+  const part = message.part === undefined ? 1 : message.part;
+  if (typeof part !== 'number' || !Number.isInteger(part) || part < 1 || part > 10000) return undefined;
+  return { bvid: message.bvid, part };
+}
+
+async function routeToOpenDownloadCenter(target: { bvid: string; part: number } | null): Promise<boolean> {
+  let response: DownloadRouteReply | undefined;
+  try {
+    response = await chrome.runtime.sendMessage({
+      margin: 'route-download-target',
+      ...(target ? { target } : {}),
+    }) as DownloadRouteReply | undefined;
+  } catch {
+    return false;
+  }
+  if (!response?.ok) return false;
+  if (typeof response.windowId === 'number') {
+    await chrome.windows.update(response.windowId, { focused: true }).catch(() => {});
+  }
+  if (typeof response.tabId === 'number') {
+    try {
+      await chrome.tabs.update(response.tabId, { active: true });
+    } catch {
+      return false;
+    }
+  }
+  return true;
+}
+
+async function openDownloadCenter(message: OpenDownloadMessage, sender: chrome.runtime.MessageSender): Promise<{ ok: boolean; reused?: boolean }> {
+  const target = parseOpenDownloadTarget(message);
+  if (target === undefined) return { ok: false };
+  if (await routeToOpenDownloadCenter(target)) return { ok: true, reused: true };
+  const query = new URLSearchParams();
+  if (target) {
+    query.set('bvid', target.bvid);
+    if (target.part > 1) query.set('p', String(target.part));
+  }
+  const suffix = target ? `?${query}` : '';
+  const createProperties: chrome.tabs.CreateProperties = {
+    url: chrome.runtime.getURL(`download.html${suffix}`),
+    active: true,
+  };
+  if (sender.tab?.windowId !== undefined) createProperties.windowId = sender.tab.windowId;
+  await chrome.tabs.create(createProperties);
+  return { ok: true, reused: false };
+}
 
 chrome.runtime.onMessage.addListener((m: FpMessage | AppMessage | HistoryMessage | WeatherLocationMessage | OpenVideoTabMessage | OpenDownloadMessage | SettingsWrite | SettingsMembershipWrite | ScArchiveWrite | { margin: 'claim-update-reminder' } | { margin: 'check-release'; mode: ReleaseCheckMode } | { margin: 'open-release-check' } | { margin: 'open-release-page'; url?: unknown } | { margin: 'open-wallpaper-manager' }, sender, reply) => {
   if (!m || !['app', 'fp', 'privacy', 'weather-location', 'settings', 'live-sc-archive', 'claim-update-reminder', 'open-video-tab', 'open-download', 'check-release', 'open-release-check', 'open-release-page', 'open-wallpaper-manager'].includes(m.margin)) return;
@@ -140,17 +194,8 @@ chrome.runtime.onMessage.addListener((m: FpMessage | AppMessage | HistoryMessage
     return true;
   }
   if (m.margin === 'open-download') {
-    if (!/^BV[0-9A-Za-z]{10}$/.test(m.bvid) || (m.part !== undefined && (!Number.isInteger(m.part) || m.part < 1 || m.part > 10000))) {
-      reply({ ok: false });
-      return true;
-    }
-    const query = new URLSearchParams({ bvid: m.bvid });
-    if (m.part && m.part > 1) query.set('p', String(m.part));
-    chrome.tabs.create({
-      url: chrome.runtime.getURL(`download.html?${query}`),
-      windowId: sender.tab?.windowId,
-      active: true,
-    }).then(() => reply({ ok: true }), () => reply({ ok: false }));
+    openDownloadCenter(m, sender)
+      .then(reply, () => reply({ ok: false }));
     return true;
   }
   if (m.margin === 'open-video-tab') {

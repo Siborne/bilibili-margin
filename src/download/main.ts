@@ -65,6 +65,10 @@ const historyList = byId<HTMLElement>('history');
 const queueSummary = byId<HTMLParagraphElement>('queue-summary');
 const clearDone = byId<HTMLButtonElement>('clear-done');
 const toastNode = byId<HTMLElement>('toast');
+const routeNotice = byId<HTMLElement>('route-notice');
+const routeNoticeTitle = byId<HTMLElement>('route-notice-title');
+const routeNoticeText = byId<HTMLElement>('route-notice-text');
+const routeNoticeClose = byId<HTMLButtonElement>('route-notice-close');
 const destinationName = byId<HTMLElement>('destination-name');
 const destinationNote = byId<HTMLParagraphElement>('destination-note');
 const pickDestination = byId<HTMLButtonElement>('pick-destination');
@@ -86,6 +90,11 @@ const mediaHeaderRuleId = 7202601;
 const downloadPermissions: chrome.runtime.ManifestPermission[] = ['downloads', 'declarativeNetRequestWithHostAccess'];
 const downloadOriginPattern = ['https://*/*'];
 let downloadPermissionReady = false;
+let ownsDownloadCenter = false;
+let downloadTabIdentity: Promise<{ tabId?: number; windowId?: number }> = Promise.resolve({});
+let routeListenerInstalled = false;
+let routeSequence = 0;
+let routeNoticeTimer = 0;
 
 interface PermissionDirectoryHandle extends FileSystemDirectoryHandle {
   queryPermission(descriptor?: { mode?: 'read' | 'readwrite' }): Promise<PermissionState>;
@@ -220,6 +229,20 @@ function toast(message: string, duration = 3600): void {
   toastNode.textContent = message;
   toastNode.hidden = false;
   toastTimer = window.setTimeout(() => { toastNode.hidden = true; }, duration);
+}
+
+function hideRouteNotice(): void {
+  window.clearTimeout(routeNoticeTimer);
+  routeNoticeTimer = 0;
+  routeNotice.hidden = true;
+}
+
+function showRouteNotice(titleText: string, message: string): void {
+  window.clearTimeout(routeNoticeTimer);
+  routeNoticeTitle.textContent = titleText;
+  routeNoticeText.textContent = message;
+  routeNotice.hidden = false;
+  routeNoticeTimer = window.setTimeout(hideRouteNotice, 6500);
 }
 
 function setBoot(message: string, error = false): void {
@@ -450,6 +473,62 @@ async function loadVideoFixed(value: string, pageNumber?: number): Promise<void>
   } finally {
     lookup.disabled = false;
   }
+}
+
+function parseRoutedTarget(raw: unknown): { bvid: string; part: number } | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const value = raw as { bvid?: unknown; part?: unknown };
+  if (typeof value.bvid !== 'string' || !/^BV[0-9A-Za-z]{10}$/.test(value.bvid)) return null;
+  const part = value.part === undefined ? 1 : value.part;
+  if (typeof part !== 'number' || !Number.isInteger(part) || part < 1 || part > 10000) return null;
+  return { bvid: value.bvid, part };
+}
+
+async function applyRoutedTarget(target: { bvid: string; part: number }): Promise<void> {
+  routeSequence++;
+  const url = `https://www.bilibili.com/video/${target.bvid}${target.part > 1 ? `?p=${target.part}` : ''}`;
+  input.value = url;
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+  const label = `${target.bvid}${target.part > 1 ? ` · P${target.part}` : ''}`;
+  showRouteNotice('已填入当前下载页', `已将 ${label} 填入当前页面，正在准备读取视频信息；不会自动加入下载队列。`);
+  if (!downloadPermissionReady) {
+    try {
+      if (await hasDownloadPermissions()) {
+        downloadPermissionReady = true;
+        await installMediaRequestHeaders();
+      }
+    } catch {}
+  }
+  if (!downloadPermissionReady) {
+    setBoot('已填入视频链接。首次使用下载中心请点击“解析”并授权。');
+    showRouteNotice('已填入当前下载页', `已将 ${label} 填入当前页面；点击“解析”并授权后即可继续，不会自动加入下载队列。`);
+    return;
+  }
+  await loadVideoFixed(url, target.part);
+}
+
+function installDownloadRouteListener(): void {
+  if (routeListenerInstalled || !chrome.runtime.onMessage?.addListener) return;
+  routeListenerInstalled = true;
+  chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+    if (!ownsDownloadCenter || message?.margin !== 'route-download-target') return;
+    if (sender.id !== chrome.runtime.id) {
+      sendResponse({ ok: false });
+      return;
+    }
+    const hasTarget = message.target !== undefined;
+    const target = hasTarget ? parseRoutedTarget(message.target) : null;
+    if (hasTarget && !target) {
+      sendResponse({ ok: false });
+      return;
+    }
+    void downloadTabIdentity.then((identity) => {
+      sendResponse({ ok: true, ...identity });
+      if (target) void applyRoutedTarget(target);
+      else window.focus();
+    });
+    return true;
+  });
 }
 
 function ensureOutputName(task: DownloadTask): string {
@@ -875,6 +954,7 @@ lookup.addEventListener('click', () => { void parseFromInput(); });
 input.addEventListener('keydown', (event) => {
   if (event.key === 'Enter') void parseFromInput();
 });
+routeNoticeClose.addEventListener('click', hideRouteNotice);
 partSelect.addEventListener('change', () => { void loadForPart(Number(partSelect.value)); });
 allPartsInput.addEventListener('change', () => {
   partSelect.disabled = allPartsInput.checked || !currentInfo || currentInfo.pages.length < 2;
@@ -967,21 +1047,33 @@ async function boot(): Promise<void> {
     setBoot('下载中心已在另一个标签页打开。请使用那个页面，或先关闭它再刷新这里。', true);
     return;
   }
+  ownsDownloadCenter = true;
+  downloadTabIdentity = Promise.resolve()
+    .then(async () => {
+      const tab = await chrome.tabs.getCurrent();
+      return { tabId: tab?.id, windowId: tab?.windowId };
+    })
+    .catch(() => ({}));
+  installDownloadRouteListener();
+  const initialRouteSequence = routeSequence;
   downloadPermissionReady = await hasDownloadPermissions();
   if (downloadPermissionReady) await installMediaRequestHeaders();
   window.addEventListener('pagehide', removeMediaRequestHeaders, { once: true });
   destinationDirectory = await loadDownloadDirectory();
   await refreshDestination();
-  const params = new URLSearchParams(location.search);
-  const rawUrl = params.get('url');
-  const urlParam = rawUrl && isBilibiliVideoUrl(rawUrl) ? rawUrl : null;
-  const supplied = params.get('bvid') ?? (urlParam ? bvidFromInput(urlParam) : null);
-  const page = Number(params.get('p')) || (urlParam ? pageFromInput(urlParam) : undefined);
-  if (urlParam) input.value = urlParam;
-  else if (supplied) input.value = `https://www.bilibili.com/video/${supplied}${page && page > 1 ? `?p=${page}` : ''}`;
-  if (!input.value.trim()) {
-    const tabUrl = await openVideoTabUrl();
-    if (tabUrl) input.value = tabUrl;
+  let page: number | undefined;
+  if (routeSequence === initialRouteSequence) {
+    const params = new URLSearchParams(location.search);
+    const rawUrl = params.get('url');
+    const urlParam = rawUrl && isBilibiliVideoUrl(rawUrl) ? rawUrl : null;
+    const supplied = params.get('bvid') ?? (urlParam ? bvidFromInput(urlParam) : null);
+    page = Number(params.get('p')) || (urlParam ? pageFromInput(urlParam) : undefined);
+    if (urlParam) input.value = urlParam;
+    else if (supplied) input.value = `https://www.bilibili.com/video/${supplied}${page && page > 1 ? `?p=${page}` : ''}`;
+    if (!input.value.trim()) {
+      const tabUrl = await openVideoTabUrl();
+      if (routeSequence === initialRouteSequence && tabUrl) input.value = tabUrl;
+    }
   }
   try {
     const tasks = await listTasks();
@@ -997,6 +1089,7 @@ async function boot(): Promise<void> {
   } catch (error) {
     toast(error instanceof Error ? error.message : '无法读取历史任务');
   }
+  if (routeSequence !== initialRouteSequence) return;
   const inputValue = input.value.trim();
   if (!downloadPermissionReady) {
     if (inputValue) setBoot('首次使用下载中心需要授权访问 B 站接口与动态媒体 CDN（浏览器会显示为读取网站数据），请点击“解析”并允许。');

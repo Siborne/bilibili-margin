@@ -135,21 +135,28 @@ function paint(s: Settings): void {
     });
   });
   $('#openDownloads').addEventListener('click', () => {
-    void chrome.tabs.query({ active: true, currentWindow: true }).then(async ([tab]) => {
-      let url = '';
-      if (tab?.id) {
-        try {
-          const target = await chrome.tabs.sendMessage(tab.id, { margin: 'current-download-target' }) as { url?: unknown } | undefined;
-          if (typeof target?.url === 'string' && /^https:\/\/www\.bilibili\.com\/video\/BV[0-9A-Za-z]{10}(?:[/?#]|$)/.test(target.url)) url = target.url;
-        } catch {
-          // 当前标签不是 B 站视频页。
+    void (async () => {
+      let target: { bvid: string; part: number } | undefined;
+      try {
+        const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+        if (tab?.id) {
+          const reply = await chrome.tabs.sendMessage(tab.id, { margin: 'current-download-target' }) as {
+            bvid?: unknown;
+            part?: unknown;
+          } | undefined;
+          if (typeof reply?.bvid === 'string' && /^BV[0-9A-Za-z]{10}$/.test(reply.bvid)) {
+            const part = Number(reply.part);
+            target = {
+              bvid: reply.bvid,
+              part: Number.isInteger(part) && part > 0 && part <= 10000 ? part : 1,
+            };
+          }
         }
+      } catch {
+        // 当前标签不是 B 站视频页。
       }
-      const query = url ? `?url=${encodeURIComponent(url)}` : '';
-      return chrome.tabs.create({ url: chrome.runtime.getURL(`download.html${query}`) });
-    }).catch(() => {
-      void chrome.tabs.create({ url: chrome.runtime.getURL('download.html') }).catch(() => {});
-    });
+      await chrome.runtime.sendMessage({ margin: 'open-download', ...(target ?? {}) }).catch(() => {});
+    })();
   });
 })();
 

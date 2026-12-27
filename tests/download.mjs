@@ -398,6 +398,39 @@ try {
   }
   await page.locator('#clear-done').click();
   await page.waitForSelector('.history-empty');
+  const downloadTabsBefore = context.pages().filter((item) => item.url().includes('/download.html'));
+  const popupPage = await context.newPage();
+  await popupPage.goto(`chrome-extension://${extensionId}/popup.html`, { waitUntil: 'domcontentloaded' });
+  await popupPage.evaluate(() => {
+    chrome.tabs.query = async () => [{ id: 999999 }];
+    chrome.tabs.sendMessage = async () => ({
+      bvid: 'BV1xx411c7mE',
+      part: 1,
+      url: 'https://www.bilibili.com/video/BV1xx411c7mE',
+    });
+  });
+  await popupPage.locator('#openDownloads').click();
+  await page.waitForSelector('#route-notice:not([hidden])', { timeout: 3_000 });
+  await page.waitForFunction(() => document.querySelector('#title')?.textContent === '队列第二个视频', null, { timeout: 15_000 });
+  if (!(await page.locator('#link').inputValue()).includes('BV1xx411c7mE')) {
+    throw new Error('路由到已有下载页后没有填入新视频地址');
+  }
+  if (!(await page.locator('#route-notice-text').textContent())?.includes('不会自动加入下载队列')) {
+    throw new Error('已有下载页的提示内容不正确');
+  }
+  if (!await page.locator('.history-empty').count()) {
+    throw new Error('路由到已有下载页后不应自动加入下载队列');
+  }
+  const downloadTabsAfter = context.pages().filter((item) => item.url().includes('/download.html'));
+  if (downloadTabsAfter.length !== downloadTabsBefore.length) {
+    throw new Error(`已有下载页时仍然新建了标签页：${downloadTabsBefore.length} → ${downloadTabsAfter.length}`);
+  }
+  const activeTabIds = await page.evaluate(async () => (await chrome.tabs.query({ active: true })).map((item) => item.id));
+  const currentTabId = await page.evaluate(async () => (await chrome.tabs.getCurrent())?.id);
+  if (!activeTabIds.includes(currentTabId)) {
+    throw new Error('复用已有下载页后没有把它切到前台');
+  }
+  await popupPage.close();
   const seeded = await page.evaluate(async () => {
     const db = await new Promise((resolve, reject) => {
       const request = indexedDB.open('margin-downloads', 1);
@@ -451,6 +484,25 @@ try {
   await new Promise((resolve) => setTimeout(resolve, 500));
   const staleRules = await sw.evaluate(async () => chrome.declarativeNetRequest.getSessionRules());
   if (staleRules.some((rule) => rule.id === 7202601)) throw new Error('下载中心关闭后仍残留 DNR 会话规则');
+  const fallbackOpener = await context.newPage();
+  await fallbackOpener.goto(`chrome-extension://${extensionId}/popup.html`, { waitUntil: 'domcontentloaded' });
+  const fallbackEvent = context.waitForEvent('page');
+  const fallbackReply = await fallbackOpener.evaluate(() => chrome.runtime.sendMessage({
+    margin: 'open-download',
+    bvid: 'BV1xx411c7mD',
+    part: 2,
+  }));
+  if (!fallbackReply?.ok || fallbackReply.reused !== false) {
+    throw new Error(`没有下载页时没有新建标签页：${JSON.stringify(fallbackReply)}`);
+  }
+  const fallbackPage = await fallbackEvent;
+  await fallbackPage.waitForLoadState('domcontentloaded');
+  await fallbackPage.waitForFunction(() => document.querySelector('#part')?.value === '101', null, { timeout: 15_000 });
+  if (!(await fallbackPage.locator('#link').inputValue()).includes('BV1xx411c7mD?p=2')) {
+    throw new Error('没有下载页时新开的下载页没有带入分 P 地址');
+  }
+  await fallbackPage.close();
+  await fallbackOpener.close();
 
   const denialProfile = join(root, 'denial-profile');
   const denialContext = await chromium.launchPersistentContext(denialProfile, {
@@ -470,6 +522,21 @@ try {
     await denialPage.waitForFunction(() => document.querySelector('#boot-status')?.textContent?.includes('首次使用下载中心'));
     const prefilled = await denialPage.locator('#link').inputValue();
     if (!prefilled.includes('BV1g1Ufz4EYQ') || !prefilled.includes('p=2')) throw new Error('直接打开下载中心时没有预填已打开的视频地址');
+    const denialPopup = await denialContext.newPage();
+    await denialPopup.goto(`chrome-extension://${new URL(denialSw.url()).host}/popup.html`, { waitUntil: 'domcontentloaded' });
+    await denialPopup.evaluate(() => {
+      chrome.tabs.query = async () => [{ id: 888888 }];
+      chrome.tabs.sendMessage = async () => ({ bvid: 'BV1xx411c7mE', part: 1, url: 'https://www.bilibili.com/video/BV1xx411c7mE' });
+    });
+    await denialPopup.locator('#openDownloads').click();
+    await denialPage.waitForFunction(() => document.querySelector('#link')?.value.includes('BV1xx411c7mE'));
+    if (!(await denialPage.locator('#route-notice-text').textContent())?.includes('点击“解析”并授权')) {
+      throw new Error('未授权时复用下载页没有提示需要点击解析授权');
+    }
+    if (await denialPage.locator('#source:not([hidden])').count()) {
+      throw new Error('未授权时路由到下载页不应自动请求权限或开始解析');
+    }
+    await denialPopup.close();
     await denialPage.evaluate(() => {
       chrome.permissions.request = async (request) => {
         window.__downloadPermissionRequest = request;
@@ -484,7 +551,7 @@ try {
   } finally {
     await denialContext.close();
   }
-  console.log(`PASS download e2e: part sync, duplicate guard, custom folder, 3 downloads, paused head (${seeded})`);
+  console.log(`PASS download e2e: part sync, failed retry, existing tab routing, custom folder, 3 downloads, paused head (${seeded})`);
 } catch (error) {
   failed = true;
   console.error(`FAIL download e2e: ${error instanceof Error ? error.stack || error.message : error}`);
