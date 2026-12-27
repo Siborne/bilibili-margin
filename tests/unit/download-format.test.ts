@@ -5,6 +5,7 @@ import {
 } from '../../src/download/bili';
 import {
   defaultQualityId,
+  downloadErrorMessage,
   outputFilename,
   safeFilename,
   selectFormats,
@@ -70,5 +71,10 @@ describe('download format selection', () => {
     expect(outputFilename({ title: '标题', page: 2, partTitle: '第二集', multipleParts: true, extension: 'mp4' })).toBe('标题 - P2 第二集.mp4');
     expect(outputFilename({ title: '标题', page: 1, partTitle: '第一集', multipleParts: false, extension: 'm4a' })).toBe('标题.m4a');
     expect(new TextEncoder().encode(safeFilename('中'.repeat(200), 'mp4').slice(0, -4)).length).toBeLessThanOrEqual(180);
+  });
+
+  it('reports a readable message when local temporary storage is exhausted', () => {
+    expect(downloadErrorMessage(new DOMException('quota', 'QuotaExceededError'))).toContain('本地临时存储空间不足');
+    expect(downloadErrorMessage(new Error('ordinary failure'))).toBe('ordinary failure');
   });
 });

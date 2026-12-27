@@ -2,7 +2,7 @@
 //   npm run build && node tests/download.mjs
 import { chromium } from 'playwright';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -35,11 +35,18 @@ run([
 const video = readFileSync(videoPath);
 const audio = readFileSync(audioPath);
 mkdirSync(downloadDirectory, { recursive: true });
+const grantedExtension = join(root, 'granted-extension');
+cpSync(EXT, grantedExtension, { recursive: true });
+const grantedManifestPath = join(grantedExtension, 'manifest.json');
+const grantedManifest = JSON.parse(readFileSync(grantedManifestPath, 'utf8'));
+grantedManifest.permissions = [...new Set([...(grantedManifest.permissions || []), ...(grantedManifest.optional_permissions || [])])];
+grantedManifest.host_permissions = [...new Set([...(grantedManifest.host_permissions || []), ...(grantedManifest.optional_host_permissions || [])])];
+writeFileSync(grantedManifestPath, JSON.stringify(grantedManifest, null, 2) + '\n');
 
 const context = await chromium.launchPersistentContext(profile, {
   channel: 'chromium',
   headless: true,
-  args: ['--headless=new', '--no-sandbox', `--disable-extensions-except=${EXT}`, `--load-extension=${EXT}`],
+  args: ['--headless=new', '--no-sandbox', `--disable-extensions-except=${grantedExtension}`, `--load-extension=${grantedExtension}`],
 });
 let failed = false;
 try {
@@ -176,6 +183,14 @@ try {
   await page.locator('#part').selectOption('100');
   await page.waitForFunction(() => !location.search.includes('p=2'));
   if ((await page.locator('#link').inputValue()).includes('?p=')) throw new Error('手动切换分 P 后输入框没有同步');
+  await page.evaluate(() => {
+    Object.defineProperty(navigator.storage, 'estimate', { configurable: true, value: async () => ({ quota: 1024, usage: 512 }) });
+  });
+  await page.locator('#start').click();
+  await page.waitForFunction(() => document.querySelector('#boot-status')?.textContent?.includes('本地临时存储空间不足'));
+  if (await page.locator('#history .task-row').count()) throw new Error('空间不足时不应创建下载任务');
+  await page.evaluate(() => { delete navigator.storage.estimate; });
+  await page.waitForFunction(() => !document.querySelector('#start')?.disabled);
   const second = await context.newPage();
   await second.goto(`chrome-extension://${extensionId}/download.html`, { waitUntil: 'domcontentloaded' });
   await second.waitForFunction(() => document.querySelector('#boot-status')?.textContent?.includes('另一个标签页'));
@@ -256,6 +271,18 @@ try {
     if (kinds !== 'audio,video' || !item.filename.endsWith('.mp4')) throw new Error(`输出文件不正确：${kinds} @ ${item.filename}`);
   }
   if (errors.length) throw new Error(`下载中心发生页面错误：${errors.join('; ')}`);
+  const leftover = await page.evaluate(async () => {
+    try {
+      const root = await navigator.storage.getDirectory();
+      const directory = await root.getDirectoryHandle('margin-downloads');
+      const names = [];
+      for await (const [name] of directory) names.push(name);
+      return names;
+    } catch {
+      return [];
+    }
+  });
+  if (leftover.length) throw new Error(`任务完成后仍残留临时目录：${leftover.join(', ')}`);
   const seeded = await page.evaluate(async () => {
     const db = await new Promise((resolve, reject) => {
       const request = indexedDB.open('margin-downloads', 1);
@@ -305,6 +332,30 @@ try {
     return tasks.filter((task) => task.status === 'queued').length;
   });
   if (remaining !== 100) throw new Error(`再次暂停队首后其余等待任务数量不对：${remaining}`);
+  await page.close();
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  const staleRules = await sw.evaluate(async () => chrome.declarativeNetRequest.getSessionRules());
+  if (staleRules.some((rule) => rule.id === 7202601)) throw new Error('下载中心关闭后仍残留 DNR 会话规则');
+
+  const denialProfile = join(root, 'denial-profile');
+  const denialContext = await chromium.launchPersistentContext(denialProfile, {
+    channel: 'chromium',
+    headless: true,
+    args: ['--headless=new', '--no-sandbox', `--disable-extensions-except=${EXT}`, `--load-extension=${EXT}`],
+  });
+  try {
+    let denialSw = denialContext.serviceWorkers()[0];
+    if (!denialSw) denialSw = await denialContext.waitForEvent('serviceworker', { timeout: 10_000 });
+    const denialPage = await denialContext.newPage();
+    await denialPage.goto(`chrome-extension://${new URL(denialSw.url()).host}/download.html?bvid=BV1xx411c7mD`, { waitUntil: 'domcontentloaded' });
+    await denialPage.waitForFunction(() => document.querySelector('#boot-status')?.textContent?.includes('首次使用下载中心'));
+    await denialPage.evaluate(() => { chrome.permissions.request = async () => false; });
+    await denialPage.locator('#lookup').click();
+    await denialPage.waitForFunction(() => document.querySelector('#boot-status')?.textContent?.includes('需要允许'));
+    if (await denialPage.locator('#source:not([hidden])').count()) throw new Error('拒绝授权后仍然解析了视频');
+  } finally {
+    await denialContext.close();
+  }
   console.log(`PASS download e2e: part sync, duplicate guard, custom folder, 3 downloads, paused head (${seeded})`);
 } catch (error) {
   failed = true;

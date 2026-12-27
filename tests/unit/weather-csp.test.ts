@@ -15,21 +15,20 @@ describe('weather CSP recovery', () => {
   });
   it('keeps script restrictions and grants only the download-specific extras', () => {
     expect(policy.get('script-src')).toEqual(["'self'"]); expect(policy.get('object-src')).toEqual(["'none'"]);
-    expect(manifest.permissions).toEqual(['storage', 'alarms', 'downloads', 'unlimitedStorage', 'declarativeNetRequestWithHostAccess']);
+    expect(manifest.permissions).toEqual(['storage', 'alarms']);
+    expect(manifest.optional_permissions).toEqual(['downloads', 'declarativeNetRequestWithHostAccess']);
     expect(manifest.permissions).not.toContain('geolocation');
     expect(manifest.permissions).not.toContain('notifications');
-    expect(manifest.host_permissions).toEqual([
-      'https://app.bilibili.com/*',
+    expect(manifest.host_permissions).toEqual(['https://app.bilibili.com/*']);
+    expect(manifest.optional_host_permissions).toEqual([
+      'https://github.com/*',
       'https://api.bilibili.com/*',
       'https://*.bilivideo.com/*',
       'https://*.bilivideo.cn/*',
-      'https://*.biliapi.net/*',
       'https://*.akamaized.net/*',
       'https://*.szbdyd.com/*',
-      'https://*.mountaintoys.cn/*',
       'https://*.ourdvsss.com/*',
-      'https://*.hdslb.com/*',
+      'https://*.mountaintoys.cn/*',
     ]);
-    expect(manifest.optional_host_permissions).toEqual(['https://github.com/*']);
   });
 });
