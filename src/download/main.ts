@@ -114,11 +114,13 @@ let destinationDirectory: FileSystemDirectoryHandle | null = null;
 const mediaHeaderRuleId = 7202601;
 const downloadPermissions: chrome.runtime.ManifestPermission[] = ['downloads', 'declarativeNetRequestWithHostAccess'];
 const downloadOriginPattern = ['https://*/*'];
-type DownloadPermissionResult = 'ready' | 'denied' | 'headers';
+type DownloadPermissionResult = 'ready' | 'granted' | 'denied';
+const RESUME_PARSE_KEY = 'margin-download-resume-parse';
 let downloadPermissionReady = false;
 let mediaHeadersInstalled = false;
 let mediaHeaderInstall: Promise<boolean> | null = null;
 let permissionFlow: Promise<DownloadPermissionResult> | null = null;
+let permissionReloadScheduled = false;
 let ownsDownloadCenter = false;
 let downloadTabIdentity: Promise<{ tabId?: number; windowId?: number }> = Promise.resolve({});
 let routeListenerInstalled = false;
@@ -226,14 +228,6 @@ async function clearStaleOptionalOrigins(): Promise<void> {
   }
 }
 
-async function confirmDownloadPermissions(): Promise<boolean> {
-  for (const delay of [0, 150, 400]) {
-    if (delay) await sleep(delay);
-    if (await hasDownloadPermissions()) return true;
-  }
-  return false;
-}
-
 async function syncDownloadPermissions(): Promise<boolean> {
   const granted = await hasDownloadPermissions();
   downloadPermissionReady = granted;
@@ -253,28 +247,26 @@ async function ensureDownloadPermissions(): Promise<DownloadPermissionResult> {
   const run = (async (): Promise<DownloadPermissionResult> => {
     let granted = await hasDownloadPermissions();
     downloadPermissionReady = granted;
-    if (!granted) {
-      try {
-        const requested = await chrome.permissions.request({ permissions: downloadPermissions, origins: downloadOriginPattern });
-        granted = requested ? await confirmDownloadPermissions() : false;
-      } catch {
-        granted = false;
-      }
+    if (granted) return 'ready';
+    let requested = false;
+    try {
+      requested = await chrome.permissions.request({ permissions: downloadPermissions, origins: downloadOriginPattern });
+    } catch {}
+    if (requested) {
+      downloadPermissionReady = true;
+      return 'granted';
     }
+    granted = await hasDownloadPermissions();
     downloadPermissionReady = granted;
-    if (!granted) {
-      mediaHeadersInstalled = false;
-      return 'denied';
-    }
-    const headers = await ensureMediaRequestHeaders();
-    return headers ? 'ready' : 'headers';
+    if (!granted) mediaHeadersInstalled = false;
+    return granted ? 'ready' : 'denied';
   })();
   const pending = run.finally(() => { permissionFlow = null; });
   permissionFlow = pending;
   return pending;
 }
 
-function reportDownloadAccessFailure(access: Exclude<DownloadPermissionResult, 'ready'>, purpose: string): void {
+function reportDownloadAccessFailure(access: 'denied' | 'headers', purpose: string): void {
   if (access === 'headers') {
     const message = '下载权限已授予，但媒体访问规则尚未生效，请重试；若仍失败请重新加载扩展。';
     setBoot(message, true);
@@ -284,6 +276,19 @@ function reportDownloadAccessFailure(access: Exclude<DownloadPermissionResult, '
   const message = `需要允许“下载”和访问 B 站接口与动态媒体 CDN 才能${purpose}。请点击按钮并允许授权。`;
   setBoot(message, true);
   toast(`未授予下载权限，无法${purpose}`, 4800);
+}
+
+function reloadAfterPermissionGrant(): void {
+  if (permissionReloadScheduled) return;
+  permissionReloadScheduled = true;
+  const value = input.value.trim();
+  if (value && bvidFromInput(value)) {
+    try {
+      sessionStorage.setItem(RESUME_PARSE_KEY, value);
+    } catch {}
+  }
+  toast('权限已授予，正在刷新下载页…', 2400);
+  window.setTimeout(() => location.reload(), 80);
 }
 
 function refreshDownloadPermissions(): void {
@@ -685,6 +690,9 @@ function parseRoutedTarget(raw: unknown): { bvid: string; part: number } | null 
 
 async function applyRoutedTarget(target: { bvid: string; part: number }): Promise<void> {
   routeSequence++;
+  try {
+    sessionStorage.removeItem(RESUME_PARSE_KEY);
+  } catch {}
   const url = `https://www.bilibili.com/video/${target.bvid}${target.part > 1 ? `?p=${target.part}` : ''}`;
   input.value = url;
   window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -1054,8 +1062,16 @@ async function queueExisting(task: DownloadTask): Promise<void> {
     return;
   }
   const access = await ensureDownloadPermissions();
-  if (access !== 'ready') {
-    reportDownloadAccessFailure(access, '继续下载');
+  if (access === 'granted') {
+    reloadAfterPermissionGrant();
+    return;
+  }
+  if (access === 'denied') {
+    reportDownloadAccessFailure('denied', '继续下载');
+    return;
+  }
+  if (!await ensureMediaRequestHeaders()) {
+    reportDownloadAccessFailure('headers', '继续下载');
     return;
   }
   task.requiredOrigins = undefined;
@@ -1386,8 +1402,12 @@ async function parseFromInput(): Promise<void> {
   const value = input.value.trim();
   if (!value) return;
   const access = await ensureDownloadPermissions();
-  if (access !== 'ready') {
-    reportDownloadAccessFailure(access, '解析下载');
+  if (access === 'granted') {
+    reloadAfterPermissionGrant();
+    return;
+  }
+  if (access === 'denied') {
+    reportDownloadAccessFailure('denied', '解析下载');
     return;
   }
   void pumpQueue();
@@ -1418,8 +1438,16 @@ startButton.addEventListener('click', () => {
   void (async () => {
     try {
       const access = await ensureDownloadPermissions();
-      if (access !== 'ready') {
-        reportDownloadAccessFailure(access, '加入下载队列');
+      if (access === 'granted') {
+        reloadAfterPermissionGrant();
+        return;
+      }
+      if (access === 'denied') {
+        reportDownloadAccessFailure('denied', '加入下载队列');
+        return;
+      }
+      if (!await ensureMediaRequestHeaders()) {
+        reportDownloadAccessFailure('headers', '加入下载队列');
         return;
       }
       if (!await hasStorageCapacity(tasks.length)) return;
@@ -1541,16 +1569,27 @@ async function boot(): Promise<void> {
   await refreshDestination();
   let page: number | undefined;
   if (routeSequence === initialRouteSequence) {
-    const params = new URLSearchParams(location.search);
-    const rawUrl = params.get('url');
-    const urlParam = rawUrl && isBilibiliVideoUrl(rawUrl) ? rawUrl : null;
-    const supplied = params.get('bvid') ?? (urlParam ? bvidFromInput(urlParam) : null);
-    page = Number(params.get('p')) || (urlParam ? pageFromInput(urlParam) : undefined);
-    if (urlParam) input.value = urlParam;
-    else if (supplied) input.value = `https://www.bilibili.com/video/${supplied}${page && page > 1 ? `?p=${page}` : ''}`;
-    if (!input.value.trim()) {
-      const tabUrl = await openVideoTabUrl();
-      if (routeSequence === initialRouteSequence && tabUrl) input.value = tabUrl;
+    let resumedUrl: string | null = null;
+    try {
+      const saved = sessionStorage.getItem(RESUME_PARSE_KEY);
+      if (saved && isBilibiliVideoUrl(saved)) resumedUrl = saved;
+      if (saved) sessionStorage.removeItem(RESUME_PARSE_KEY);
+    } catch {}
+    if (resumedUrl) {
+      input.value = resumedUrl;
+      page = pageFromInput(resumedUrl);
+    } else {
+      const params = new URLSearchParams(location.search);
+      const rawUrl = params.get('url');
+      const urlParam = rawUrl && isBilibiliVideoUrl(rawUrl) ? rawUrl : null;
+      const supplied = params.get('bvid') ?? (urlParam ? bvidFromInput(urlParam) : null);
+      page = Number(params.get('p')) || (urlParam ? pageFromInput(urlParam) : undefined);
+      if (urlParam) input.value = urlParam;
+      else if (supplied) input.value = `https://www.bilibili.com/video/${supplied}${page && page > 1 ? `?p=${page}` : ''}`;
+      if (!input.value.trim()) {
+        const tabUrl = await openVideoTabUrl();
+        if (routeSequence === initialRouteSequence && tabUrl) input.value = tabUrl;
+      }
     }
   }
   try {

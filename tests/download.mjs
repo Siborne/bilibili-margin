@@ -780,14 +780,76 @@ try {
     await denialPage.waitForFunction(() => document.querySelector('#title')?.textContent === '队列第二个视频', null, { timeout: 15_000 });
     const recovered = await denialPage.evaluate(() => window.__downloadPermissionState);
     if (recovered.requests !== 0) throw new Error('权限已生效时点击解析仍然重复请求权限');
-    if (recovered.dnrAdds !== 3) throw new Error(`媒体请求规则没有在授权后自动重试安装：${recovered.dnrAdds}`);
+    if (recovered.dnrAdds !== 0) throw new Error('解析视频不应被媒体请求规则安装阻塞');
     await denialPage.locator('#start').click();
     await denialPage.waitForFunction(() => document.querySelector('#active-title')?.textContent?.includes('队列第二个视频'), null, { timeout: 10_000 });
-    if ((await denialPage.evaluate(() => window.__downloadPermissionState.requests)) !== 0) {
+    const afterStart = await denialPage.evaluate(() => window.__downloadPermissionState);
+    if (afterStart.dnrAdds !== 3) throw new Error(`加入队列时媒体请求规则没有重试安装：${afterStart.dnrAdds}`);
+    if (afterStart.requests !== 0) {
       throw new Error('授权后加入下载队列仍被旧权限状态阻塞');
     }
   } finally {
     await denialContext.close();
+  }
+  const grantProfile = join(root, 'grant-profile');
+  const grantContext = await chromium.launchPersistentContext(grantProfile, {
+    channel: 'chromium',
+    headless: true,
+    args: ['--headless=new', '--no-sandbox', `--disable-extensions-except=${EXT}`, `--load-extension=${EXT}`],
+  });
+  try {
+    let grantSw = grantContext.serviceWorkers()[0];
+    if (!grantSw) grantSw = await grantContext.waitForEvent('serviceworker', { timeout: 10_000 });
+    await installDownloadRoutes(grantContext);
+    await grantContext.addInitScript(() => {
+      if (!location.protocol.startsWith('chrome-extension:')) return;
+      const key = '__downloadGrantTestState';
+      let state = { granted: false, requests: 0, dnrAdds: 0 };
+      try {
+        state = JSON.parse(sessionStorage.getItem(key) || 'null') || state;
+      } catch {}
+      window.__downloadPermissionState = state;
+      const save = () => sessionStorage.setItem(key, JSON.stringify(state));
+      chrome.permissions.contains = async () => state.granted;
+      chrome.permissions.request = async () => {
+        state.granted = true;
+        state.requests++;
+        save();
+        return true;
+      };
+      Object.defineProperty(chrome, 'declarativeNetRequest', {
+        configurable: true,
+        value: {
+          updateSessionRules: async (rules) => {
+            if (!rules.addRules?.length) return;
+            state.dnrAdds++;
+            save();
+          },
+        },
+      });
+    });
+    const grantPage = await grantContext.newPage();
+    await grantPage.goto(`chrome-extension://${new URL(grantSw.url()).host}/download.html`, { waitUntil: 'domcontentloaded' });
+    await grantPage.waitForSelector('#link');
+    await grantPage.locator('#link').fill('https://www.bilibili.com/video/BV1xx411c7mE');
+    const reloaded = grantPage.waitForEvent('load');
+    await grantPage.locator('#lookup').click();
+    await reloaded;
+    await grantPage.waitForFunction(() => document.querySelector('#title')?.textContent === '队列第二个视频', null, { timeout: 15_000 });
+    const grantState = await grantPage.evaluate(() => ({
+      ...window.__downloadPermissionState,
+      resume: sessionStorage.getItem('margin-download-resume-parse'),
+    }));
+    if (grantState.requests !== 1) throw new Error(`首次授权后没有自动刷新并继续：${JSON.stringify(grantState)}`);
+    if (grantState.dnrAdds < 1) throw new Error(`刷新下载页后没有安装媒体请求规则：${JSON.stringify(grantState)}`);
+    if (grantState.resume !== null) throw new Error('刷新后没有清理待解析链接');
+    await grantPage.locator('#start').click();
+    await grantPage.waitForFunction(() => document.querySelector('#active-title')?.textContent?.includes('队列第二个视频'), null, { timeout: 10_000 });
+    if ((await grantPage.evaluate(() => window.__downloadPermissionState.requests)) !== 1) {
+      throw new Error('首次授权刷新后加入队列仍再次请求权限');
+    }
+  } finally {
+    await grantContext.close();
   }
   console.log(`PASS download e2e: part ranges, failed retry, existing tab routing, queue tabs/drag reorder, batch cancel, permission recovery, custom folder, 3 downloads, paused head (${seeded})`);
 } catch (error) {
