@@ -42,37 +42,37 @@ const grantedManifest = JSON.parse(readFileSync(grantedManifestPath, 'utf8'));
 grantedManifest.permissions = [...new Set([...(grantedManifest.permissions || []), ...(grantedManifest.optional_permissions || [])])];
 grantedManifest.host_permissions = [...new Set([...(grantedManifest.host_permissions || []), ...(grantedManifest.optional_host_permissions || [])])];
 writeFileSync(grantedManifestPath, JSON.stringify(grantedManifest, null, 2) + '\n');
-
-const context = await chromium.launchPersistentContext(profile, {
-  channel: 'chromium',
-  headless: true,
-  args: ['--headless=new', '--no-sandbox', `--disable-extensions-except=${grantedExtension}`, `--load-extension=${grantedExtension}`],
-});
-let failed = false;
-try {
-  let sw = context.serviceWorkers()[0];
-  if (!sw) sw = await context.waitForEvent('serviceworker', { timeout: 10_000 });
-  const extensionId = new URL(sw.url()).host;
-  const binary = (bytes) => ({ status: 200, contentType: 'application/octet-stream', body: bytes });
-  const rangeResponse = async (route, bytes) => {
-    const value = route.request().headers().range || '';
-    const match = /bytes=(\d+)-(\d*)/.exec(value);
-    if (!match) return route.fulfill(binary(bytes));
-    await new Promise((resolve) => setTimeout(resolve, 350));
-    const start = Number(match[1]);
-    const end = Math.min(bytes.length - 1, Number(match[2] || bytes.length - 1));
-    return route.fulfill({
-      status: 206,
-      headers: {
-        'Content-Type': 'video/mp4',
-        'Content-Range': `bytes ${start}-${end}/${bytes.length}`,
-        'Content-Length': String(end - start + 1),
-      },
-      body: bytes.subarray(start, end + 1),
-    });
+const binary = (bytes) => ({ status: 200, contentType: 'application/octet-stream', body: bytes });
+let mediaRangeDelay = 350;
+const jsonHeaders = (route) => {
+  const origin = route.request().headers().origin;
+  return {
+    'Content-Type': 'application/json',
+    ...(origin
+      ? { 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Credentials': 'true' }
+      : { 'Access-Control-Allow-Origin': '*' }),
   };
-  const mixin = '0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_-';
-  await context.route('https://api.bilibili.com/**', async (route) => {
+};
+const rangeResponse = async (route, bytes) => {
+  const value = route.request().headers().range || '';
+  const match = /bytes=(\d+)-(\d*)/.exec(value);
+  if (!match) return route.fulfill(binary(bytes));
+  await new Promise((resolve) => setTimeout(resolve, mediaRangeDelay));
+  const start = Number(match[1]);
+  const end = Math.min(bytes.length - 1, Number(match[2] || bytes.length - 1));
+  return route.fulfill({
+    status: 206,
+    headers: {
+      'Content-Type': 'video/mp4',
+      'Content-Range': `bytes ${start}-${end}/${bytes.length}`,
+      'Content-Length': String(end - start + 1),
+    },
+    body: bytes.subarray(start, end + 1),
+  });
+};
+const mixin = '0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_-';
+const installDownloadRoutes = async (target) => {
+  await target.route('https://api.bilibili.com/**', async (route) => {
     const url = new URL(route.request().url());
     if (url.pathname.endsWith('/x/web-interface/nav')) {
       return route.fulfill({
@@ -80,7 +80,7 @@ try {
           code: -101,
           data: { wbi_img: { img_url: `https://i0.hdslb.com/bfs/wbi/${mixin}.png`, sub_url: `https://i0.hdslb.com/bfs/wbi/${mixin}.png` } },
         })),
-        headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' },
+        headers: jsonHeaders(route),
       });
     }
     if (url.pathname.endsWith('/x/web-interface/view')) {
@@ -97,7 +97,7 @@ try {
               : [{ cid: 100, page: 1, part: '第一集', duration: 1 }, { cid: 101, page: 2, part: '第二集', duration: 1 }],
           },
         })),
-        headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' },
+        headers: jsonHeaders(route),
       });
     }
     if (url.pathname.endsWith('/x/player/wbi/playurl')) {
@@ -123,16 +123,29 @@ try {
             },
           },
         })),
-        headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' },
+        headers: jsonHeaders(route),
       });
     }
     return route.abort();
   });
-  await context.route('https://*.bilivideo.com/**', (route) => {
+  await target.route('https://*.bilivideo.com/**', (route) => {
     return route.fulfill({ status: 403, body: 'expired test signature' });
   });
-  await context.route('https://*.solseed.cn/**', (route) => rangeResponse(route, video));
-  await context.route('https://*.yirujs.com/**', (route) => rangeResponse(route, audio));
+  await target.route('https://*.solseed.cn/**', (route) => rangeResponse(route, video));
+  await target.route('https://*.yirujs.com/**', (route) => rangeResponse(route, audio));
+};
+
+const context = await chromium.launchPersistentContext(profile, {
+  channel: 'chromium',
+  headless: true,
+  args: ['--headless=new', '--no-sandbox', `--disable-extensions-except=${grantedExtension}`, `--load-extension=${grantedExtension}`],
+});
+let failed = false;
+try {
+  let sw = context.serviceWorkers()[0];
+  if (!sw) sw = await context.waitForEvent('serviceworker', { timeout: 10_000 });
+  const extensionId = new URL(sw.url()).host;
+  await installDownloadRoutes(context);
 
   const page = await context.newPage();
   await page.addInitScript(() => {
@@ -578,6 +591,94 @@ try {
     return tasks.filter((task) => task.status === 'queued').length;
   });
   if (remaining !== 100) throw new Error(`再次暂停队首后其余等待任务数量不对：${remaining}`);
+  mediaRangeDelay = 3_000;
+  await page.locator('#history .task-row').first().getByRole('button', { name: '继续下载' }).click();
+  await page.waitForSelector('#pause:not([hidden])', { timeout: 10_000 });
+  await page.waitForFunction(() => !document.querySelector('#active-select-wrap')?.hidden);
+  if (!await page.locator('#queue-batch-bar').isVisible()) throw new Error('待下载队列没有显示批量操作栏');
+  await page.locator('#history .task-select').first().check();
+  if (!(await page.locator('#queue-selection-summary').textContent())?.includes('已选 1 / 101')) {
+    throw new Error('单个任务勾选后的批量选择数量不正确');
+  }
+  const partialSelection = await page.locator('#queue-select-all').evaluate((checkbox) => ({
+    checked: checkbox.checked,
+    indeterminate: checkbox.indeterminate,
+  }));
+  if (partialSelection.checked || !partialSelection.indeterminate) {
+    throw new Error('部分勾选时全选框没有进入半选状态');
+  }
+  await page.locator('#queue-select-all').check();
+  if (!(await page.locator('#queue-selection-summary').textContent())?.includes('已选 101 / 101')) {
+    throw new Error('全选没有覆盖分页和当前任务');
+  }
+  if (!await page.locator('#active-select').isChecked()) throw new Error('全选没有包含当前任务');
+  await page.locator('#cancel-selected').click();
+  await page.waitForSelector('#batch-cancel-dialog[open]');
+  if (!(await page.locator('#batch-cancel-copy').textContent())?.includes('101')) {
+    throw new Error('批量取消确认框没有显示正确数量');
+  }
+  await page.locator('#batch-cancel-confirm').click();
+  try {
+    await page.waitForFunction(() => document.querySelector('#active')?.hidden
+      && document.querySelector('.history-empty')?.textContent?.includes('当前没有待下载任务'), null, { timeout: 15_000 });
+  } catch (error) {
+    const debug = await page.evaluate(async () => {
+      const db = await new Promise((resolve, reject) => {
+        const request = indexedDB.open('margin-downloads', 1);
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      const tasks = await new Promise((resolve, reject) => {
+        const request = db.transaction('tasks', 'readonly').objectStore('tasks').getAll();
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      db.close();
+      return {
+        activeHidden: document.querySelector('#active')?.hidden,
+        activeTitle: document.querySelector('#active-title')?.textContent,
+        activeStatus: document.querySelector('#active-status')?.textContent,
+        historyText: document.querySelector('#history')?.textContent,
+        selection: document.querySelector('#queue-selection-summary')?.textContent,
+        tasks: tasks.map((task) => ({ id: task.id, status: task.status })),
+      };
+    });
+    throw new Error(`批量取消没有完成：${JSON.stringify(debug)}`, { cause: error });
+  }
+  let remainingAfterBatch = 1;
+  const batchDeadline = Date.now() + 10_000;
+  while (Date.now() < batchDeadline) {
+    remainingAfterBatch = await page.evaluate(async () => {
+      const db = await new Promise((resolve, reject) => {
+        const request = indexedDB.open('margin-downloads', 1);
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      const tasks = await new Promise((resolve, reject) => {
+        const request = db.transaction('tasks', 'readonly').objectStore('tasks').getAll();
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      db.close();
+      return tasks.length;
+    });
+    if (!remainingAfterBatch) break;
+    await page.waitForTimeout(200);
+  }
+  if (remainingAfterBatch) throw new Error(`批量取消后仍残留 ${remainingAfterBatch} 条任务记录`);
+  const batchLeftovers = await page.evaluate(async () => {
+    try {
+      const root = await navigator.storage.getDirectory();
+      const directory = await root.getDirectoryHandle('margin-downloads');
+      const names = [];
+      for await (const [name] of directory) names.push(name);
+      return names;
+    } catch {
+      return [];
+    }
+  });
+  if (batchLeftovers.length) throw new Error(`批量取消后仍残留临时目录：${batchLeftovers.join(', ')}`);
+  mediaRangeDelay = 350;
   await page.close();
   await new Promise((resolve) => setTimeout(resolve, 500));
   const staleRules = await sw.evaluate(async () => chrome.declarativeNetRequest.getSessionRules());
@@ -611,6 +712,7 @@ try {
   try {
     let denialSw = denialContext.serviceWorkers()[0];
     if (!denialSw) denialSw = await denialContext.waitForEvent('serviceworker', { timeout: 10_000 });
+    await installDownloadRoutes(denialContext);
     await denialContext.route('https://www.bilibili.com/video/**', (route) => route.fulfill({ status: 200, contentType: 'text/html', body: '<html><body>mock video</body></html>' }));
     const videoTab = await denialContext.newPage();
     await videoTab.goto('https://www.bilibili.com/video/BV1g1Ufz4EYQ?p=2&vd_source=test');
@@ -628,28 +730,66 @@ try {
     });
     await denialPopup.locator('#openDownloads').click();
     await denialPage.waitForFunction(() => document.querySelector('#link')?.value.includes('BV1xx411c7mE'));
-    if (!(await denialPage.locator('#route-notice-text').textContent())?.includes('点击“解析”并授权')) {
-      throw new Error('未授权时复用下载页没有提示需要点击解析授权');
+    try {
+      await denialPage.waitForFunction(() => document.querySelector('#route-notice-text')?.textContent?.includes('点击“解析”并授权'), null, { timeout: 5_000 });
+    } catch (error) {
+      const debug = await denialPage.evaluate(async () => ({
+        notice: document.querySelector('#route-notice-text')?.textContent,
+        boot: document.querySelector('#boot-status')?.textContent,
+        sourceHidden: document.querySelector('#source')?.hidden,
+        granted: await chrome.permissions.contains({
+          permissions: ['downloads', 'declarativeNetRequestWithHostAccess'],
+          origins: ['https://*/*'],
+        }),
+      }));
+      throw new Error(`未授权路由提示不正确：${JSON.stringify(debug)}`, { cause: error });
     }
     if (await denialPage.locator('#source:not([hidden])').count()) {
       throw new Error('未授权时路由到下载页不应自动请求权限或开始解析');
     }
     await denialPopup.close();
     await denialPage.evaluate(() => {
+      window.__downloadPermissionState = { granted: false, requests: 0, dnrAdds: 0 };
+      chrome.permissions.contains = async () => window.__downloadPermissionState.granted;
       chrome.permissions.request = async (request) => {
         window.__downloadPermissionRequest = request;
+        window.__downloadPermissionState.requests++;
         return false;
       };
+      Object.defineProperty(chrome, 'declarativeNetRequest', {
+        configurable: true,
+        value: {
+          updateSessionRules: async (rules) => {
+            if (!rules.addRules?.length) return;
+            window.__downloadPermissionState.dnrAdds++;
+            if (window.__downloadPermissionState.dnrAdds < 3) throw new Error('permission not propagated yet');
+          },
+        },
+      });
     });
     await denialPage.locator('#lookup').click();
     await denialPage.waitForFunction(() => document.querySelector('#boot-status')?.textContent?.includes('需要允许'));
     const requested = await denialPage.evaluate(() => window.__downloadPermissionRequest);
     if (!requested?.origins?.includes('https://*/*')) throw new Error('权限请求必须使用清单中声明的完整 https://*/* 模式');
     if (await denialPage.locator('#source:not([hidden])').count()) throw new Error('拒绝授权后仍然解析了视频');
+    await denialPage.evaluate(() => {
+      window.__downloadPermissionState.granted = true;
+      window.__downloadPermissionState.requests = 0;
+    });
+    await denialPage.locator('#lookup').click();
+    await denialPage.waitForFunction(() => document.querySelector('#title')?.textContent === '队列第二个视频', null, { timeout: 15_000 });
+    const recovered = await denialPage.evaluate(() => window.__downloadPermissionState);
+    if (recovered.requests !== 0) throw new Error('权限已生效时点击解析仍然重复请求权限');
+    if (recovered.dnrAdds !== 3) throw new Error(`媒体请求规则没有在授权后自动重试安装：${recovered.dnrAdds}`);
+    await denialPage.locator('#start').click();
+    await denialPage.waitForFunction(() => document.querySelector('#active-title')?.textContent?.includes('队列第二个视频'), null, { timeout: 10_000 });
+    if ((await denialPage.evaluate(() => window.__downloadPermissionState.requests)) !== 0) {
+      throw new Error('授权后加入下载队列仍被旧权限状态阻塞');
+    }
   } finally {
     await denialContext.close();
   }
-  console.log(`PASS download e2e: part ranges, failed retry, existing tab routing, queue tabs/drag reorder, custom folder, 3 downloads, paused head (${seeded})`);
+  console.log(`PASS download e2e: part ranges, failed retry, existing tab routing, queue tabs/drag reorder, batch cancel, permission recovery, custom folder, 3 downloads, paused head (${seeded})`);
 } catch (error) {
   failed = true;
   console.error(`FAIL download e2e: ${error instanceof Error ? error.stack || error.message : error}`);

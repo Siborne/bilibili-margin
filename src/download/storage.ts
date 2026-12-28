@@ -105,6 +105,19 @@ export async function removeTask(id: string): Promise<void> {
   await transaction('readwrite', (store) => store.delete(id));
 }
 
+export async function removeTasks(ids: readonly string[]): Promise<void> {
+  if (!ids.length) return;
+  const db = await openDatabase();
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(DB_STORE, 'readwrite');
+    const store = tx.objectStore(DB_STORE);
+    for (const id of ids) store.delete(id);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error ?? new Error('下载任务删除失败'));
+    tx.onabort = () => reject(tx.error ?? new Error('下载任务删除已中止'));
+  });
+}
+
 export async function listTasks(): Promise<DownloadTask[]> {
   const tasks = await transaction<DownloadTask[]>('readonly', (store) => store.getAll() as IDBRequest<DownloadTask[]>);
   return tasks.sort((a, b) => b.updatedAt - a.updatedAt);

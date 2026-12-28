@@ -22,6 +22,7 @@ import {
   listTasks,
   loadDownloadDirectory,
   removeTask,
+  removeTasks,
   saveQueueOrders,
   saveTask,
   saveTasks,
@@ -58,6 +59,8 @@ const startHint = byId<HTMLSpanElement>('start-hint');
 const active = byId<HTMLElement>('active');
 const activeTitle = byId<HTMLHeadingElement>('active-title');
 const activeStatus = byId<HTMLSpanElement>('active-status');
+const activeSelectWrap = byId<HTMLElement>('active-select-wrap');
+const activeSelect = byId<HTMLInputElement>('active-select');
 const bar = byId<HTMLElement>('bar');
 const phase = byId<HTMLSpanElement>('phase');
 const amount = byId<HTMLSpanElement>('amount');
@@ -69,6 +72,14 @@ const queueTab = byId<HTMLButtonElement>('history-queue-tab');
 const doneTab = byId<HTMLButtonElement>('history-done-tab');
 const queueCount = byId<HTMLElement>('queue-count');
 const doneCount = byId<HTMLElement>('done-count');
+const queueBatchBar = byId<HTMLElement>('queue-batch-bar');
+const queueSelectAll = byId<HTMLInputElement>('queue-select-all');
+const queueSelectionSummary = byId<HTMLElement>('queue-selection-summary');
+const cancelSelected = byId<HTMLButtonElement>('cancel-selected');
+const batchCancelDialog = byId<HTMLDialogElement>('batch-cancel-dialog');
+const batchCancelCopy = byId<HTMLElement>('batch-cancel-copy');
+const batchCancelDismiss = byId<HTMLButtonElement>('batch-cancel-dismiss');
+const batchCancelConfirm = byId<HTMLButtonElement>('batch-cancel-confirm');
 const queueSummary = byId<HTMLParagraphElement>('queue-summary');
 const clearDone = byId<HTMLButtonElement>('clear-done');
 const toastNode = byId<HTMLElement>('toast');
@@ -96,17 +107,25 @@ let doneLimit = 50;
 let dragTaskId = '';
 let dropRow: HTMLElement | null = null;
 let reorderBusy = false;
+let batchCancelBusy = false;
+let batchCancelResolve: ((confirmed: boolean) => void) | null = null;
 let toastTimer = 0;
 let destinationDirectory: FileSystemDirectoryHandle | null = null;
 const mediaHeaderRuleId = 7202601;
 const downloadPermissions: chrome.runtime.ManifestPermission[] = ['downloads', 'declarativeNetRequestWithHostAccess'];
 const downloadOriginPattern = ['https://*/*'];
+type DownloadPermissionResult = 'ready' | 'denied' | 'headers';
 let downloadPermissionReady = false;
+let mediaHeadersInstalled = false;
+let mediaHeaderInstall: Promise<boolean> | null = null;
+let permissionFlow: Promise<DownloadPermissionResult> | null = null;
 let ownsDownloadCenter = false;
 let downloadTabIdentity: Promise<{ tabId?: number; windowId?: number }> = Promise.resolve({});
 let routeListenerInstalled = false;
 let routeSequence = 0;
 let routeNoticeTimer = 0;
+const selectedTaskIds = new Set<string>();
+let selectableTaskIds: string[] = [];
 
 interface PermissionDirectoryHandle extends FileSystemDirectoryHandle {
   queryPermission(descriptor?: { mode?: 'read' | 'readwrite' }): Promise<PermissionState>;
@@ -127,35 +146,61 @@ function acquireSingleInstance(): Promise<boolean> {
   });
 }
 
-async function installMediaRequestHeaders(): Promise<void> {
+function sleep(delay: number): Promise<void> {
+  return new Promise((resolve) => window.setTimeout(resolve, delay));
+}
+
+async function installMediaRequestHeaders(): Promise<boolean> {
+  let tabId: number | undefined;
   try {
-    const tab = await chrome.tabs.getCurrent();
-    if (!tab?.id) return;
-    await chrome.declarativeNetRequest.updateSessionRules({
-      removeRuleIds: [mediaHeaderRuleId],
-      addRules: [{
-        id: mediaHeaderRuleId,
-        priority: 1,
-        action: {
-          type: 'modifyHeaders',
-          requestHeaders: [
-            { header: 'Referer', operation: 'set', value: 'https://www.bilibili.com/' },
-            { header: 'Origin', operation: 'set', value: 'https://www.bilibili.com' },
-          ],
-        },
-        condition: {
-          tabIds: [tab.id],
-          resourceTypes: ['xmlhttprequest', 'media', 'other'],
-        },
-      }],
-    });
-  } catch {
-    // 个别浏览器版本不提供会话规则；媒体请求仍会走普通 fetch 与失败回退。
+    tabId = (await chrome.tabs.getCurrent())?.id;
+  } catch {}
+  if (!tabId) {
+    mediaHeadersInstalled = false;
+    return false;
   }
+  for (const delay of [0, 200, 600]) {
+    if (delay) await sleep(delay);
+    try {
+      await chrome.declarativeNetRequest.updateSessionRules({
+        removeRuleIds: [mediaHeaderRuleId],
+        addRules: [{
+          id: mediaHeaderRuleId,
+          priority: 1,
+          action: {
+            type: 'modifyHeaders',
+            requestHeaders: [
+              { header: 'Referer', operation: 'set', value: 'https://www.bilibili.com/' },
+              { header: 'Origin', operation: 'set', value: 'https://www.bilibili.com' },
+            ],
+          },
+          condition: {
+            tabIds: [tabId],
+            resourceTypes: ['xmlhttprequest', 'media', 'other'],
+          },
+        }],
+      });
+      mediaHeadersInstalled = true;
+      return true;
+    } catch {}
+  }
+  mediaHeadersInstalled = false;
+  return false;
+}
+
+function ensureMediaRequestHeaders(): Promise<boolean> {
+  if (mediaHeadersInstalled) return Promise.resolve(true);
+  if (mediaHeaderInstall) return mediaHeaderInstall;
+  const pending = installMediaRequestHeaders().finally(() => { mediaHeaderInstall = null; });
+  mediaHeaderInstall = pending;
+  return pending;
 }
 
 function removeMediaRequestHeaders(): void {
-  void chrome.declarativeNetRequest.updateSessionRules({ removeRuleIds: [mediaHeaderRuleId] }).catch(() => {});
+  mediaHeadersInstalled = false;
+  try {
+    void chrome.declarativeNetRequest?.updateSessionRules?.({ removeRuleIds: [mediaHeaderRuleId] })?.catch(() => {});
+  } catch {}
 }
 
 async function hasDownloadPermissions(): Promise<boolean> {
@@ -181,20 +226,76 @@ async function clearStaleOptionalOrigins(): Promise<void> {
   }
 }
 
-async function ensureDownloadPermissions(): Promise<boolean> {
-  if (downloadPermissionReady) return true;
-  try {
-    await clearStaleOptionalOrigins();
-    const granted = await chrome.permissions.request({ permissions: downloadPermissions, origins: downloadOriginPattern });
-    downloadPermissionReady = granted;
-    if (granted) await installMediaRequestHeaders();
-    return granted;
-  } catch {
-    return false;
+async function confirmDownloadPermissions(): Promise<boolean> {
+  for (const delay of [0, 150, 400]) {
+    if (delay) await sleep(delay);
+    if (await hasDownloadPermissions()) return true;
   }
+  return false;
 }
 
-chrome.permissions.onRemoved.addListener(() => { downloadPermissionReady = false; });
+async function syncDownloadPermissions(): Promise<boolean> {
+  const granted = await hasDownloadPermissions();
+  downloadPermissionReady = granted;
+  if (!granted) {
+    mediaHeadersInstalled = false;
+    try {
+      void chrome.declarativeNetRequest?.updateSessionRules?.({ removeRuleIds: [mediaHeaderRuleId] })?.catch(() => {});
+    } catch {}
+    return false;
+  }
+  await ensureMediaRequestHeaders();
+  return true;
+}
+
+async function ensureDownloadPermissions(): Promise<DownloadPermissionResult> {
+  if (permissionFlow) return permissionFlow;
+  const run = (async (): Promise<DownloadPermissionResult> => {
+    let granted = await hasDownloadPermissions();
+    downloadPermissionReady = granted;
+    if (!granted) {
+      try {
+        const requested = await chrome.permissions.request({ permissions: downloadPermissions, origins: downloadOriginPattern });
+        granted = requested ? await confirmDownloadPermissions() : false;
+      } catch {
+        granted = false;
+      }
+    }
+    downloadPermissionReady = granted;
+    if (!granted) {
+      mediaHeadersInstalled = false;
+      return 'denied';
+    }
+    const headers = await ensureMediaRequestHeaders();
+    return headers ? 'ready' : 'headers';
+  })();
+  const pending = run.finally(() => { permissionFlow = null; });
+  permissionFlow = pending;
+  return pending;
+}
+
+function reportDownloadAccessFailure(access: Exclude<DownloadPermissionResult, 'ready'>, purpose: string): void {
+  if (access === 'headers') {
+    const message = '下载权限已授予，但媒体访问规则尚未生效，请重试；若仍失败请重新加载扩展。';
+    setBoot(message, true);
+    toast(message, 5200);
+    return;
+  }
+  const message = `需要允许“下载”和访问 B 站接口与动态媒体 CDN 才能${purpose}。请点击按钮并允许授权。`;
+  setBoot(message, true);
+  toast(`未授予下载权限，无法${purpose}`, 4800);
+}
+
+function refreshDownloadPermissions(): void {
+  void syncDownloadPermissions();
+}
+
+chrome.permissions.onAdded?.addListener(refreshDownloadPermissions);
+chrome.permissions.onRemoved?.addListener(refreshDownloadPermissions);
+window.addEventListener('focus', refreshDownloadPermissions);
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) refreshDownloadPermissions();
+});
 
 async function directoryPermission(handle: FileSystemDirectoryHandle, request = false): Promise<boolean> {
   const directory = handle as PermissionDirectoryHandle;
@@ -589,14 +690,7 @@ async function applyRoutedTarget(target: { bvid: string; part: number }): Promis
   window.scrollTo({ top: 0, behavior: 'smooth' });
   const label = `${target.bvid}${target.part > 1 ? ` · P${target.part}` : ''}`;
   showRouteNotice('已填入当前下载页', `已将 ${label} 填入当前页面，正在准备读取视频信息；不会自动加入下载队列。`);
-  if (!downloadPermissionReady) {
-    try {
-      if (await hasDownloadPermissions()) {
-        downloadPermissionReady = true;
-        await installMediaRequestHeaders();
-      }
-    } catch {}
-  }
+  if (!downloadPermissionReady) await syncDownloadPermissions();
   if (!downloadPermissionReady) {
     setBoot('已填入视频链接。首次使用下载中心请点击“解析”并授权。');
     showRouteNotice('已填入当前下载页', `已将 ${label} 填入当前页面；点击“解析”并授权后即可继续，不会自动加入下载队列。`);
@@ -694,6 +788,7 @@ function paintActive(task: DownloadTask): void {
   const running = task.status === 'downloading' || task.status === 'muxing' || task.status === 'saving';
   pauseButton.hidden = !running;
   cancelButton.hidden = !running;
+  refreshBatchControls();
 }
 
 function waitForDownload(id: number, signal: AbortSignal): Promise<void> {
@@ -837,7 +932,6 @@ async function runTask(task: DownloadTask): Promise<DownloadStatus | 'canceled'>
   await saveTask(task);
   paintActive(task);
   await renderHistory();
-  await installMediaRequestHeaders();
 
   let lastSaved = 0;
   const progress = (update: DownloadProgress) => {
@@ -855,6 +949,7 @@ async function runTask(task: DownloadTask): Promise<DownloadStatus | 'canceled'>
   };
 
   try {
+    if (!await ensureMediaRequestHeaders()) throw new Error('媒体访问规则尚未生效，请重试');
     const artifact = await buildDownload(task, activeController.signal, progress);
     await saveArtifact(task, artifact, activeController.signal);
     task.status = 'completed';
@@ -958,9 +1053,9 @@ async function queueExisting(task: DownloadTask): Promise<void> {
     toast('当前任务结束后会自动继续队列');
     return;
   }
-  if (!await ensureDownloadPermissions()) {
-    setBoot('未获得下载权限，无法继续下载。请点击“继续下载”并允许访问 B 站接口与动态媒体 CDN。', true);
-    toast('需要允许下载和访问 B 站媒体 CDN 才能继续下载', 4800);
+  const access = await ensureDownloadPermissions();
+  if (access !== 'ready') {
+    reportDownloadAccessFailure(access, '继续下载');
     return;
   }
   task.requiredOrigins = undefined;
@@ -972,6 +1067,87 @@ async function queueExisting(task: DownloadTask): Promise<void> {
   await saveTask(task);
   await renderHistory();
   void pumpQueue();
+}
+
+function refreshBatchControls(): void {
+  const total = selectableTaskIds.length;
+  const selected = selectableTaskIds.filter((id) => selectedTaskIds.has(id)).length;
+  const queueVisible = historyView === 'queue';
+  queueBatchBar.hidden = !queueVisible || total === 0;
+  activeSelectWrap.hidden = !queueVisible || !activeTask;
+  queueSelectAll.disabled = total === 0;
+  queueSelectAll.checked = total > 0 && selected === total;
+  queueSelectAll.indeterminate = selected > 0 && selected < total;
+  queueSelectionSummary.textContent = total ? `已选 ${selected} / ${total} 项` : '';
+  cancelSelected.disabled = selected === 0 || batchCancelBusy;
+  cancelSelected.textContent = selected ? `取消所选（${selected}）` : '取消所选';
+  activeSelect.checked = !!activeTask && selectedTaskIds.has(activeTask.id);
+}
+
+function syncVisibleSelection(): void {
+  historyList.querySelectorAll<HTMLInputElement>('.task-select').forEach((checkbox) => {
+    const row = checkbox.closest<HTMLElement>('.task-row');
+    checkbox.checked = !!row?.dataset.taskId && selectedTaskIds.has(row.dataset.taskId);
+  });
+  refreshBatchControls();
+}
+
+function confirmBatchCancel(count: number, includesActive: boolean): Promise<boolean> {
+  batchCancelCopy.textContent = includesActive
+    ? `将取消所选的 ${count} 个未完成任务：当前任务会立即停止，其他任务会从队列移除并清理临时文件；已完成记录不会受影响。`
+    : `将取消所选的 ${count} 个未完成任务：所选任务会从队列移除并清理临时文件；已完成记录不会受影响。`;
+  return new Promise((resolve) => {
+    batchCancelResolve = resolve;
+    batchCancelDialog.showModal();
+  });
+}
+
+function settleBatchCancel(confirmed: boolean): void {
+  const resolve = batchCancelResolve;
+  batchCancelResolve = null;
+  if (batchCancelDialog.open) batchCancelDialog.close();
+  resolve?.(confirmed);
+}
+
+async function cancelSelectedTasks(): Promise<void> {
+  if (batchCancelBusy || !selectedTaskIds.size) return;
+  batchCancelBusy = true;
+  refreshBatchControls();
+  try {
+    const selected = (await listTasks()).filter((task) => selectedTaskIds.has(task.id) && task.status !== 'completed');
+    if (!selected.length) {
+      selectedTaskIds.clear();
+      await renderHistory();
+      return;
+    }
+    const initialActiveId = activeTask?.id;
+    if (!await confirmBatchCancel(selected.length, !!initialActiveId && selected.some((task) => task.id === initialActiveId))) return;
+    const current = (await listTasks()).filter((task) => selectedTaskIds.has(task.id) && task.status !== 'completed');
+    if (!current.length) {
+      toast('所选任务已完成，无需取消');
+      selectedTaskIds.clear();
+      await renderHistory();
+      return;
+    }
+    const activeId = activeTask?.id;
+    const cancelingActive = !!activeId && current.some((task) => task.id === activeId);
+    if (cancelingActive) {
+      cancelRequested = true;
+      activeController?.abort();
+    }
+    const removable = current.filter((task) => task.id !== activeId).map((task) => task.id);
+    await Promise.all(removable.map((id) => clearTaskDirectory(id).catch(() => {})));
+    await removeTasks(removable);
+    selectedTaskIds.clear();
+    await renderHistory();
+    toast(cancelingActive ? '已取消所选任务，当前任务正在停止' : `已取消 ${current.length} 个任务`);
+    void pumpQueue();
+  } catch {
+    toast('批量取消失败，请重试');
+  } finally {
+    batchCancelBusy = false;
+    refreshBatchControls();
+  }
 }
 
 function clearQueueDrop(): void {
@@ -1008,6 +1184,21 @@ async function moveQueuedTask(draggedId: string, targetId: string, after: boolea
 function createTaskRow(task: DownloadTask, queuedPosition?: number): HTMLElement {
   const row = make('article', 'task-row');
   row.dataset.taskId = task.id;
+  const selectable = task.status !== 'completed';
+  const leading = selectable ? make('div', 'task-leading') : null;
+  if (leading) {
+    row.classList.add('has-select');
+    const select = make('input', 'task-select') as HTMLInputElement;
+    select.type = 'checkbox';
+    select.checked = selectedTaskIds.has(task.id);
+    select.setAttribute('aria-label', `选择「${task.title}」`);
+    select.addEventListener('change', () => {
+      if (select.checked) selectedTaskIds.add(task.id);
+      else selectedTaskIds.delete(task.id);
+      refreshBatchControls();
+    });
+    leading.append(select);
+  }
   const copy = make('div');
   const part = task.multipleParts ? `P${task.page} · ` : '';
   const queuePosition = queuedPosition ? `队列 #${queuedPosition} · ` : '';
@@ -1036,7 +1227,8 @@ function createTaskRow(task: DownloadTask, queuedPosition?: number): HTMLElement
   actions.append(remove);
 
   if (task.status !== 'queued') {
-    row.append(copy, actions);
+    if (leading) row.append(leading, copy, actions);
+    else row.append(copy, actions);
     return row;
   }
 
@@ -1099,7 +1291,9 @@ function createTaskRow(task: DownloadTask, queuedPosition?: number): HTMLElement
     clearQueueDrag();
     void moveQueuedTask(source, task.id, after);
   });
-  row.append(handle, copy, actions);
+  leading?.append(handle);
+  if (leading) row.append(leading, copy, actions);
+  else row.append(copy, actions);
   return row;
 }
 
@@ -1108,6 +1302,12 @@ async function renderHistory(): Promise<void> {
   const activeId = activeTask?.id;
   const queuePool = all.filter((task) => task.status !== 'completed' && task.id !== activeId);
   const completed = all.filter((task) => task.status === 'completed').sort((a, b) => b.updatedAt - a.updatedAt);
+  const selectable = [...queuePool.map((task) => task.id), ...(activeTask ? [activeTask.id] : [])];
+  const selectableSet = new Set(selectable);
+  for (const id of [...selectedTaskIds]) {
+    if (!selectableSet.has(id)) selectedTaskIds.delete(id);
+  }
+  selectableTaskIds = selectable;
   queueCount.textContent = String(queuePool.length);
   doneCount.textContent = String(completed.length);
   const showQueue = historyView === 'queue';
@@ -1120,6 +1320,7 @@ async function renderHistory(): Promise<void> {
   clearDone.hidden = showQueue;
   clearDone.disabled = completed.length === 0;
   clearQueueDrop();
+  refreshBatchControls();
   historyList.replaceChildren();
 
   if (!showQueue) {
@@ -1184,10 +1385,9 @@ async function renderHistory(): Promise<void> {
 async function parseFromInput(): Promise<void> {
   const value = input.value.trim();
   if (!value) return;
-  if (!await ensureDownloadPermissions()) {
-    const message = '需要允许“下载”和访问 B 站接口与动态媒体 CDN（浏览器会显示为读取网站数据）才能解析下载。请点击“解析”重新授权。';
-    setBoot(message, true);
-    toast('未授予下载权限，无法解析和下载', 4800);
+  const access = await ensureDownloadPermissions();
+  if (access !== 'ready') {
+    reportDownloadAccessFailure(access, '解析下载');
     return;
   }
   void pumpQueue();
@@ -1217,9 +1417,9 @@ startButton.addEventListener('click', () => {
   startButton.disabled = true;
   void (async () => {
     try {
-      if (!await ensureDownloadPermissions()) {
-        setBoot('未获得下载权限，无法加入队列。请点击“加入下载队列”并允许访问 B 站接口与动态媒体 CDN。', true);
-        toast('未授予下载权限，无法开始下载', 4800);
+      const access = await ensureDownloadPermissions();
+      if (access !== 'ready') {
+        reportDownloadAccessFailure(access, '加入下载队列');
         return;
       }
       if (!await hasStorageCapacity(tasks.length)) return;
@@ -1246,6 +1446,30 @@ pauseButton.addEventListener('click', () => {
 cancelButton.addEventListener('click', () => {
   cancelRequested = true;
   activeController?.abort();
+});
+queueSelectAll.addEventListener('change', () => {
+  if (queueSelectAll.checked) {
+    for (const id of selectableTaskIds) selectedTaskIds.add(id);
+  } else {
+    for (const id of selectableTaskIds) selectedTaskIds.delete(id);
+  }
+  syncVisibleSelection();
+});
+activeSelect.addEventListener('change', () => {
+  if (!activeTask) return;
+  if (activeSelect.checked) selectedTaskIds.add(activeTask.id);
+  else selectedTaskIds.delete(activeTask.id);
+  refreshBatchControls();
+});
+cancelSelected.addEventListener('click', () => { void cancelSelectedTasks(); });
+batchCancelConfirm.addEventListener('click', () => { settleBatchCancel(true); });
+batchCancelDismiss.addEventListener('click', () => { settleBatchCancel(false); });
+batchCancelDialog.addEventListener('cancel', (event) => {
+  event.preventDefault();
+  settleBatchCancel(false);
+});
+batchCancelDialog.addEventListener('close', () => {
+  if (batchCancelResolve) settleBatchCancel(false);
 });
 queueTab.addEventListener('click', () => {
   if (historyView === 'queue') return;
@@ -1309,8 +1533,9 @@ async function boot(): Promise<void> {
     .catch(() => ({}));
   installDownloadRouteListener();
   const initialRouteSequence = routeSequence;
+  await clearStaleOptionalOrigins();
   downloadPermissionReady = await hasDownloadPermissions();
-  if (downloadPermissionReady) await installMediaRequestHeaders();
+  if (downloadPermissionReady) await ensureMediaRequestHeaders();
   window.addEventListener('pagehide', removeMediaRequestHeaders, { once: true });
   destinationDirectory = await loadDownloadDirectory();
   await refreshDestination();

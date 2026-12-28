@@ -71,7 +71,13 @@
         <p class="eyebrow">当前任务</p>
         <h2 id="active-title"></h2>
       </div>
-      <span id="active-status" class="status"></span>
+      <div class="active-controls">
+        <label id="active-select-wrap" class="task-select-label" hidden>
+          <input id="active-select" type="checkbox">
+          <span>选择当前任务</span>
+        </label>
+        <span id="active-status" class="status"></span>
+      </div>
     </div>
     <div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i id="bar"></i></div>
     <div class="progress-copy"><span id="phase"></span><span id="amount"></span></div>
@@ -94,6 +100,14 @@
       <button id="history-queue-tab" class="history-tab" type="button" role="tab" aria-selected="true" aria-controls="history">下载队列 <b id="queue-count">0</b></button>
       <button id="history-done-tab" class="history-tab" type="button" role="tab" aria-selected="false" aria-controls="history">已完成 <b id="done-count">0</b></button>
     </div>
+    <div id="queue-batch-bar" class="queue-batch-bar" hidden>
+      <label class="batch-select-all">
+        <input id="queue-select-all" type="checkbox">
+        <span>全选未完成任务</span>
+      </label>
+      <span id="queue-selection-summary" class="muted"></span>
+      <button id="cancel-selected" class="button danger" type="button" disabled>取消所选</button>
+    </div>
     <div id="history" class="history" role="tabpanel" aria-labelledby="history-queue-tab"></div>
   </section>
 </main>
@@ -106,6 +120,17 @@
   </div>
   <button id="route-notice-close" class="route-notice-close" type="button" aria-label="关闭提示">×</button>
 </aside>
+<dialog id="batch-cancel-dialog" class="confirm-dialog" aria-labelledby="batch-cancel-title">
+  <div class="confirm-body">
+    <p class="eyebrow">批量操作</p>
+    <h2 id="batch-cancel-title">取消所选任务？</h2>
+    <p id="batch-cancel-copy" class="muted"></p>
+    <div class="confirm-actions">
+      <button id="batch-cancel-dismiss" class="button quiet" type="button" autofocus>先不取消</button>
+      <button id="batch-cancel-confirm" class="button danger" type="button">确认取消</button>
+    </div>
+  </div>
+</dialog>
 <script src="download.js"></script>
 </body>
 </html>
